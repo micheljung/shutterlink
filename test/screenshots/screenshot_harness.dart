@@ -395,6 +395,7 @@ class ScreenshotCameraClient extends FakeCameraClient {
     int? length,
     TransferProgress? onProgress,
     CancelToken? cancelToken,
+    int? chunkSize,
   }) async {
     if (!stall || object.filename != _stallName) {
       return super.download(
@@ -404,6 +405,7 @@ class ScreenshotCameraClient extends FakeCameraClient {
         length: length,
         onProgress: onProgress,
         cancelToken: cancelToken,
+        chunkSize: chunkSize,
       );
     }
     final content = contentFor(object);

@@ -53,5 +53,8 @@ class _FakeProfileConnection implements ProfileConnection {
   ShutterControl? get shutter => null;
 
   @override
+  ReconnectPolicy? get reconnectPolicy => null;
+
+  @override
   Future<void> detach() async {}
 }
