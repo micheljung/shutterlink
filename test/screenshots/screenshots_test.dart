@@ -13,6 +13,7 @@ import 'package:shutterlink/feature/gallery/thumbnail_tile.dart';
 import 'package:shutterlink/feature/intervalometer/camera_pairing_sheet.dart';
 import 'package:shutterlink/feature/intervalometer/interval_presets.dart';
 import 'package:shutterlink/feature/intervalometer/intervalometer_screen.dart';
+import 'package:shutterlink/feature/live_view_probe/live_view_probe_screen.dart';
 import 'package:shutterlink/feature/mode/mode_picker_screen.dart';
 import 'package:shutterlink/feature/mode/operating_mode.dart';
 import 'package:shutterlink/feature/sessions/clock_sync_banner.dart';
@@ -25,9 +26,13 @@ import 'screenshot_harness.dart';
 void main() {
   setUpAll(() async {
     WidgetsApp.debugAllowBannerOverride = false;
+    ModePickerScreen.hidesDebugTools = true;
     await loadFonts();
   });
-  tearDownAll(() => WidgetsApp.debugAllowBannerOverride = true);
+  tearDownAll(() {
+    WidgetsApp.debugAllowBannerOverride = true;
+    ModePickerScreen.hidesDebugTools = false;
+  });
 
   testWidgets('connect screen', (tester) async {
     await pumpApp(tester, ScreenshotCameraClient());
@@ -39,6 +44,7 @@ void main() {
     await tester.tap(find.text(ConnectScreen.connectLabel));
     await tester.pumpAndSettle();
     expect(find.text(ModePickerScreen.title), findsOneWidget);
+    expect(find.byTooltip(LiveViewProbe.title), findsNothing);
     await capture(tester, 'modes');
   }, variant: platform);
 

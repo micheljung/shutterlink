@@ -42,6 +42,9 @@ abstract interface class ProfileConnection {
   /// Fires the shutter, or null when the camera offers no remote capture.
   ShutterControl? get shutter;
 
+  /// Null keeps the supervisor's own backoff.
+  ReconnectPolicy? get reconnectPolicy;
+
   /// Stops event delivery and runs the vendor goodbye, if any.
   Future<void> detach();
 }
