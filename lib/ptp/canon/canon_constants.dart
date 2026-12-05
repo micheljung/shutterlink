@@ -27,6 +27,8 @@ abstract final class CanonEosMode {
 }
 
 abstract final class CanonObjectFormat {
+  static const crw = 0xB101;
+  static const cr2 = 0xB103;
   static const cr3 = 0xB108;
   static const mov = 0xB104;
 }

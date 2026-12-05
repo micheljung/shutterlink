@@ -2,8 +2,12 @@ import 'camera_profile.dart';
 import 'canon/canon_eos_profile.dart';
 import 'dataset.dart';
 import 'generic_ptp_profile.dart';
+import 'nikon/nikon_profile.dart';
 
-const defaultProfileRegistry = ProfileRegistry([CanonEosProfile()]);
+const defaultProfileRegistry = ProfileRegistry([
+  CanonEosProfile(),
+  NikonProfile(),
+]);
 
 class ProfileRegistry {
   const ProfileRegistry(

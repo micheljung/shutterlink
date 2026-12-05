@@ -2,9 +2,9 @@
 
 # Shutterlink
 
-Get the photos off your Canon camera and onto your phone, back them up to
-your own server as you shoot, and hand the people you photograph their
-pictures before they walk away.
+Get the photos off your Canon camera (Nikon experimental) and onto your
+phone, back them up to your own server as you shoot, and hand the people
+you photograph their pictures before they walk away.
 
 Shutterlink talks to the camera directly, over the camera's own Wi-Fi or a
 USB cable. No Canon app, no account, and no cloud you don't own.
@@ -149,12 +149,14 @@ remote, such as the EOS R, R5, R6, R7, R8, R10, R50, RP, M50, 90D and
 | Camera | Status |
 |---|---|
 | Canon EOS R | Works on Android, over Wi-Fi and USB |
-| Other Canon EOS cameras with Wi-Fi "Remote control (EOS Utility)" | Not tried yet; likely to work |
+| Other Canon EOS DSLRs and mirrorless cameras since 2007 (CR3 and CR2 RAW) | Not tried yet; likely to work. Wi-Fi only on bodies with "Remote control (EOS Utility)"; the others need a USB cable |
+| Nikon DSLRs and Z cameras since 2007 (NEF RAW) | Experimental, USB only. Never tried on a real Nikon |
 | Other cameras that offer PTP ("PTP" or "PC connection" USB mode) | Basic support: JPEG only, and new shots are noticed a little later |
 
 The iPhone app builds, but hasn't been tried with a real camera yet, over
 Wi-Fi or USB. Reports from other cameras and from iPhones are very
-welcome; see [Contributing](#contributing).
+welcome; see [Contributing](#contributing). The full model list is in
+[docs/supported-cameras.md](docs/supported-cameras.md).
 
 ## Get started
 
@@ -190,7 +192,7 @@ after it has left the network, for example after auto power off.
    open**, so Shutterlink reconnects by itself after you re-plug the cable.
 3. **iPhone (experimental):** allow Shutterlink to control the camera.
 
-No Wi-Fi or pairing is needed. Plugging in a Canon camera takes over from a
+No Wi-Fi or pairing is needed. Plugging in a Canon or Nikon camera takes over from a
 Wi-Fi connection, and tapping **Connect** switches back.
 
 ### Set up Auto Upload

@@ -127,7 +127,7 @@ class MediaSaver(private val context: Context) {
         val unique = uniqueName(name) { existsInMediaStore(collection, kind, it) }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, unique)
-            put(MediaStore.MediaColumns.MIME_TYPE, kind.mimeType)
+            put(MediaStore.MediaColumns.MIME_TYPE, kind.mimeTypeOf(name))
             put(MediaStore.MediaColumns.RELATIVE_PATH, kind.relativePath)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
@@ -281,6 +281,13 @@ class MediaSaver(private val context: Context) {
 
         val relativePath get() = "$directory/$ALBUM/"
 
+        /** RAW files are typed by their extension, as each maker has its own. */
+        fun mimeTypeOf(name: String): String = when (this) {
+            JPEG -> mimeType
+            RAW -> RAW_MIME_TYPES[name.substringAfterLast('.', "").lowercase()]
+                ?: "application/octet-stream"
+        }
+
         @RequiresApi(Build.VERSION_CODES.Q)
         fun collection(): Uri = when (this) {
             JPEG -> MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -294,6 +301,13 @@ class MediaSaver(private val context: Context) {
         const val PHOTOS_CHANNEL = "ch.micheljung.shutterlink/photos"
         const val MEDIA_CHANNEL = "ch.micheljung.shutterlink/media"
         const val ALBUM = "Shutterlink"
+        val RAW_MIME_TYPES = mapOf(
+            "cr3" to "image/x-canon-cr3",
+            "cr2" to "image/x-canon-cr2",
+            "crw" to "image/x-canon-crw",
+            "nef" to "image/x-nikon-nef",
+            "nrw" to "image/x-nikon-nrw",
+        )
         const val WRITE_TRUNCATE = "wt"
         const val PARTIAL_SUFFIX = ".partial"
         const val DELETE_REQUEST_CODE = 0x5d1

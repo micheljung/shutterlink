@@ -31,8 +31,8 @@ class _ByManufacturer implements CameraProfile {
 }
 
 PtpDeviceInfo _info({
-  String manufacturer = 'Nikon',
-  int vendorExtensionId = 0x0A,
+  String manufacturer = 'Sony',
+  int vendorExtensionId = 0x11,
 }) => PtpDeviceInfo(
   standardVersion: 100,
   vendorExtensionId: vendorExtensionId,
@@ -98,6 +98,6 @@ void main() {
     );
     expect(defaultProfileRegistry.select(_info()).id, 'generic-ptp');
     expect(defaultProfileRegistry.claimsUsbVendor(0x04A9), isTrue);
-    expect(defaultProfileRegistry.claimsUsbVendor(0x04B0), isFalse);
+    expect(defaultProfileRegistry.claimsUsbVendor(0x054C), isFalse);
   });
 }

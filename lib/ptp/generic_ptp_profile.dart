@@ -36,7 +36,7 @@ class _GenericConnection implements ProfileConnection {
   Stream<ProfileEvent> get events => const Stream.empty();
 
   @override
-  CameraObjectKind? kindOf(int format) => switch (format) {
+  CameraObjectKind? kindOf(int format, String filename) => switch (format) {
     PtpObjectFormat.exifJpeg || PtpObjectFormat.jfif => CameraObjectKind.jpeg,
     _ => null,
   };

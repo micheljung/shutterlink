@@ -29,7 +29,9 @@ abstract interface class ProfileConnection {
   /// Buffered until listened to; it ends when the session does.
   Stream<ProfileEvent> get events;
 
-  CameraObjectKind? kindOf(int format);
+  /// The object's kind, or null for files the app doesn't show. Some cameras
+  /// report RAW files as an undefined format, so the filename is given too.
+  CameraObjectKind? kindOf(int format, String filename);
 
   /// The camera clock when the standard DateTime property gives none.
   Future<DateTime?> fallbackCameraTime();
