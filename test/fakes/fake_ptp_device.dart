@@ -5,6 +5,7 @@ import 'package:collection/collection.dart';
 import 'package:shutterlink/ptp/canon/canon_constants.dart';
 import 'package:shutterlink/ptp/canon/canon_events.dart';
 import 'package:shutterlink/ptp/dataset.dart';
+import 'package:shutterlink/ptp/nikon/nikon_constants.dart';
 import 'package:shutterlink/ptp/ptp_constants.dart';
 
 const fakeStorageId = 0x00020001;
@@ -276,6 +277,9 @@ class FakePtpDevice {
   final Uint8List? initialDump;
   Uint8List? eventDataOverride;
   final _pendingEvents = <Uint8List>[];
+
+  /// Nikon GetEvent answers, one per poll; an empty event list when drained.
+  final nikonEventQueue = <Uint8List>[];
   int getEventCount = 0;
   final receivedOpcodes = <int>[];
   int _partialBytesSent = 0;
@@ -370,6 +374,13 @@ class FakePtpDevice {
         return FakePtpReply(PtpResponseCode.ok, data: value);
       case CanonEosOperation.getEvent:
         return FakePtpReply(PtpResponseCode.ok, data: _eventData());
+      case NikonOperation.getEvent:
+        return FakePtpReply(
+          PtpResponseCode.ok,
+          data: nikonEventQueue.isEmpty
+              ? Uint8List(2)
+              : nikonEventQueue.removeAt(0),
+        );
       case PtpOperation.closeSession ||
           CanonEosOperation.setRemoteMode ||
           CanonEosOperation.setEventMode:

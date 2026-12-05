@@ -11,6 +11,7 @@ import 'canon_constants.dart';
 import 'canon_events.dart';
 
 const _canonVendorExtensionId = 0x0B;
+const _canonRawExtensions = ['.CR3', '.CR2', '.CRW'];
 const _remoteModeExitTimeout = Duration(seconds: 1);
 
 /// Per-model behaviour that differs between EOS bodies.
@@ -201,10 +202,15 @@ class _CanonEosConnection implements ProfileConnection {
   }
 
   @override
-  CameraObjectKind? kindOf(int format) => switch (format) {
+  CameraObjectKind? kindOf(int format, String filename) => switch (format) {
     PtpObjectFormat.exifJpeg || PtpObjectFormat.jfif => CameraObjectKind.jpeg,
+    CanonObjectFormat.crw ||
+    CanonObjectFormat.cr2 ||
     CanonObjectFormat.cr3 => CameraObjectKind.raw,
-    _ => null,
+    _ =>
+      _canonRawExtensions.any(filename.toUpperCase().endsWith)
+          ? CameraObjectKind.raw
+          : null,
   };
 
   @override

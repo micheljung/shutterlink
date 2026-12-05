@@ -38,7 +38,7 @@ class _FakeProfileConnection implements ProfileConnection {
   final Stream<ProfileEvent> events;
 
   @override
-  CameraObjectKind? kindOf(int format) =>
+  CameraObjectKind? kindOf(int format, String filename) =>
       format == PtpObjectFormat.exifJpeg ? CameraObjectKind.jpeg : null;
 
   @override

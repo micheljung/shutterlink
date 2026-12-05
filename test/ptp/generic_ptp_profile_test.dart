@@ -10,21 +10,21 @@ const _canonOperations = {
 };
 
 /// A camera that offers every operation, Canon's included, but is not one.
-PtpDeviceInfo _nikon({
+PtpDeviceInfo _sony({
   List<int> properties = const [PtpDeviceProperty.dateTime],
 }) => PtpDeviceInfo(
   standardVersion: 100,
-  vendorExtensionId: 0x0A,
+  vendorExtensionId: 0x11,
   vendorExtensionVersion: 100,
-  vendorExtensionDesc: 'nikon.com: 1.0',
+  vendorExtensionDesc: 'sony.co.jp: 1.0',
   functionalMode: 0,
   operationsSupported: FakeCamera.defaultOperations,
   eventsSupported: const [],
   devicePropertiesSupported: properties,
   captureFormats: const [],
   imageFormats: const [PtpObjectFormat.exifJpeg],
-  manufacturer: 'Nikon',
-  model: 'Z 6',
+  manufacturer: 'Sony',
+  model: 'ILCE-7M3',
   deviceVersion: '1.0',
   serialNumber: '42',
 );
@@ -46,15 +46,15 @@ void main() {
   });
 
   test('a camera no profile matches falls back to generic PTP', () async {
-    final c = await start(FakeCamera(deviceInfo: _nikon()));
+    final c = await start(FakeCamera(deviceInfo: _sony()));
     expect(c.profileId, 'generic-ptp');
-    expect(defaultProfileRegistry.claimsUsbVendor(0x04B0), isFalse);
+    expect(defaultProfileRegistry.claimsUsbVendor(0x054C), isFalse);
     expect(defaultProfileRegistry.claimsUsbVendor(0x04A9), isTrue);
   });
 
   test('starts with OpenSession and GetDeviceInfo only, and never sends a '
       'Canon operation', () async {
-    final c = await start(FakeCamera(deviceInfo: _nikon()));
+    final c = await start(FakeCamera(deviceInfo: _sony()));
     expect(camera.receivedOpcodes, [
       PtpOperation.openSession,
       PtpOperation.getDeviceInfo,
@@ -71,7 +71,7 @@ void main() {
   test('reads the clock from the DateTime property only', () async {
     var c = await start(
       FakeCamera(
-        deviceInfo: _nikon(),
+        deviceInfo: _sony(),
         devicePropertyValues: {
           PtpDeviceProperty.dateTime: ptpStringValue('20261113T095830'),
         },
@@ -81,12 +81,12 @@ void main() {
     await c.close();
     await camera.stop();
 
-    c = await start(FakeCamera(deviceInfo: _nikon(properties: const [])));
+    c = await start(FakeCamera(deviceInfo: _sony(properties: const [])));
     expect(await c.cameraTime(), isNull);
   });
 
   test('shows JPEGs and hides formats it does not know', () async {
-    final c = await start(FakeCamera(deviceInfo: _nikon()));
+    final c = await start(FakeCamera(deviceInfo: _sony()));
     expect((await c.listPhotos()).map((p) => p.handle), [
       FakeCamera.jpegHandle,
       FakeCamera.largeJpegHandle,
@@ -96,7 +96,7 @@ void main() {
   });
 
   test('announces nothing', () async {
-    final c = await start(FakeCamera(deviceInfo: _nikon()));
+    final c = await start(FakeCamera(deviceInfo: _sony()));
     final added = <int>[];
     var changes = 0;
     c.addedObjects.listen(added.add);
@@ -118,7 +118,7 @@ void main() {
 
   test('asks a busy camera again before deleting', () async {
     final c = await start(
-      FakeCamera(deviceInfo: _nikon(), deleteBusyResponses: 2),
+      FakeCamera(deviceInfo: _sony(), deleteBusyResponses: 2),
     );
     await c.delete(FakeCamera.jpegHandle);
     expect(
@@ -132,7 +132,7 @@ void main() {
   });
 
   test('lists the newest DCIM folder for Live', () async {
-    final c = await start(FakeCamera(deviceInfo: _nikon()));
+    final c = await start(FakeCamera(deviceInfo: _sony()));
     expect(await c.newestFolderHandles(), [
       FakeCamera.jpegHandle,
       FakeCamera.rawHandle,

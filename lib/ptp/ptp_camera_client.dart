@@ -214,7 +214,7 @@ class PtpCameraClient implements CameraClient {
         await _collect(storage, handle, photos, visited);
         continue;
       }
-      final kind = _profile.kindOf(info.objectFormat);
+      final kind = _profile.kindOf(info.objectFormat, info.filename);
       if (kind == null) {
         continue;
       }
@@ -264,7 +264,7 @@ class PtpCameraClient implements CameraClient {
       return null;
     }
     final info = PtpObjectInfo.parse(result.data);
-    final kind = _profile.kindOf(info.objectFormat);
+    final kind = _profile.kindOf(info.objectFormat, info.filename);
     return kind == null ? null : _toCameraObject(handle, info, kind);
   }
 
