@@ -1,0 +1,3 @@
+* New Nikon camera profile
+* Canon CR2 and CRW RAW files are recognised
+* Supported camera list in the docs

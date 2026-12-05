@@ -155,7 +155,7 @@ remote, such as the EOS R, R5, R6, R7, R8, R10, R50, RP, M50, 90D and
 
 The iPhone app builds, but hasn't been tried with a real camera yet, over
 Wi-Fi or USB. Reports from other cameras and from iPhones are very
-welcome; see [Contributing](#contributing). The full model list is in
+welcome; see [Contributing](#contributing). The full model table is in
 [docs/supported-cameras.md](docs/supported-cameras.md).
 
 ## Get started

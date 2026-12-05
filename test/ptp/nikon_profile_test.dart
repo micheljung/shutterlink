@@ -249,7 +249,7 @@ void main() {
 
     test('every model is listed in the docs', () {
       for (final model in supportedCameraModels) {
-        expect(doc, contains('- ${model.name} (${model.year})'));
+        expect(doc, contains('| ${model.name} | ${model.year} |'));
       }
     });
 
