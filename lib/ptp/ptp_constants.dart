@@ -9,6 +9,7 @@ abstract final class PtpOperation {
   static const deleteObject = 0x100B;
   static const getDevicePropValue = 0x1015;
   static const getPartialObject = 0x101B;
+  static const initiateCapture = 0x100E;
 }
 
 abstract final class PtpDeviceProperty {

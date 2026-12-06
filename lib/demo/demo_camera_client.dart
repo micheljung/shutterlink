@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../data/exif.dart';
 import '../ptp/ptp_constants.dart';
+import '../ptp/shutter_control.dart';
 import '../ptpip/camera_client.dart';
 
 /// A pretend camera whose card holds photos from this phone, with shots from
@@ -170,6 +171,9 @@ class DemoCameraClient implements CameraClient {
     _photos[handle] = (shot, object);
     _added.add(handle);
   }
+
+  @override
+  ShutterControl? get shutter => null;
 
   @override
   bool get canDelete => true;

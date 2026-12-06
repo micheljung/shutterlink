@@ -23,4 +23,20 @@ void main() {
     expect(notification(RemoteLink.refused), contains('pair again'));
     expect(notification(RemoteLink.connected), isNot(contains('pair')));
   });
+
+  test('says what a camera cannot do for the plan', () {
+    expect(IntervalometerText.startBlock(null, usb: true), isNull);
+    expect(
+      IntervalometerText.startBlock(StartBlock.needsPhoto, usb: true),
+      'This camera only offers BULB over USB. Choose a BULB plan.',
+    );
+    expect(
+      IntervalometerText.startBlock(StartBlock.needsBulb, usb: true),
+      contains('needs BULB'),
+    );
+    expect(
+      IntervalometerText.startBlock(StartBlock.needsVideo, usb: true),
+      contains('records video'),
+    );
+  });
 }

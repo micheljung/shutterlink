@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:equatable/equatable.dart';
 
+import 'shutter_control.dart';
+
 class CameraIdentity extends Equatable {
   const CameraIdentity({required this.guid, required this.name});
 
@@ -174,6 +176,10 @@ abstract interface class CameraClient {
   /// Removes the file from the card. A handle that is already gone counts as
   /// deleted.
   Future<void> delete(int handle);
+
+  /// Fires the shutter over the cable, or null when the camera offers no
+  /// remote capture.
+  ShutterControl? get shutter;
 
   Future<void> close();
 }

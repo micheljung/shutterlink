@@ -19,6 +19,7 @@ import 'feature/auto_upload/auto_upload_cubit.dart';
 import 'feature/connect/connect_cubit.dart';
 import 'feature/connect/connect_screen.dart';
 import 'feature/connect/connect_state.dart';
+import 'feature/connect/usb_camera_source.dart';
 import 'feature/download/download_cubit.dart';
 import 'feature/gallery/thumbnail_cache.dart';
 import 'feature/history/download_history_cubit.dart';
@@ -186,9 +187,10 @@ class ShutterlinkApp extends StatelessWidget {
         ),
         BlocProvider(create: (_) => SessionsUploadCubit(dependencies.sessions)),
         BlocProvider(
-          create: (_) => IntervalometerCubit(
+          create: (context) => IntervalometerCubit(
             repository: dependencies.intervalometer,
             bluetooth: dependencies.remoteBluetooth,
+            usb: ConnectUsbCameraSource(context.read<ConnectCubit>()),
             service: LiveServiceLeases.of(dependencies.liveService).lease(),
           ),
         ),

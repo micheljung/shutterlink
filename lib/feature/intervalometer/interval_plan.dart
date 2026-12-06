@@ -220,3 +220,6 @@ class IntervalPlan extends Equatable {
     startDelay,
   ];
 }
+
+/// What the connected camera cannot do that the plan needs.
+enum StartBlock { needsPhoto, needsBulb, needsVideo }

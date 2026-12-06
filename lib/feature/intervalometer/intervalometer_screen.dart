@@ -17,7 +17,7 @@ import 'intervalometer_text.dart';
 import 'plan_editor.dart';
 
 /// Time-lapses and long exposures, fired over the camera's Bluetooth
-/// remote. No Wi-Fi connection is needed.
+/// remote or its USB cable. No Wi-Fi connection is needed.
 class IntervalometerScreen extends StatefulWidget {
   const IntervalometerScreen({super.key});
 
@@ -253,11 +253,23 @@ class _CameraCard extends StatelessWidget {
     final cubit = context.read<IntervalometerCubit>();
     final state = context.watch<IntervalometerCubit>().state;
     final camera = state.camera;
+    final offerUsb = state.usbCamera != null && !state.usb;
     final (title, subtitle) = switch ((camera, state.link)) {
       (null, _) => (
         'No camera paired',
-        'Pair your Canon once over Bluetooth. No Wi-Fi needed, and the '
-            'camera battery lasts far longer.',
+        offerUsb ? IntervalometerText.noCameraUsb : IntervalometerText.noCamera,
+      ),
+      (final camera?, RemoteLink.connected) when state.usb => (
+        camera.name,
+        IntervalometerText.usbReady,
+      ),
+      (final camera?, RemoteLink.connecting) when state.usb => (
+        camera.name,
+        IntervalometerText.usbConnecting,
+      ),
+      (final camera?, _) when state.usb => (
+        camera.name,
+        IntervalometerText.usbDisconnected,
       ),
       (final camera?, RemoteLink.connected) => (camera.name, 'Ready to shoot'),
       (final camera?, RemoteLink.connecting) => (camera.name, 'Connecting…'),
@@ -341,7 +353,7 @@ class _CameraCard extends StatelessWidget {
                         value: () => CameraPairingSheet.show(context),
                         child: const Text('Pair another camera'),
                       ),
-                      if (!state.demo)
+                      if (!state.demo && !state.usb)
                         PopupMenuItem(
                           value: cubit.forgetCamera,
                           child: const Text('Forget this camera'),
@@ -357,7 +369,9 @@ class _CameraCard extends StatelessWidget {
                 label: const Text(IntervalometerScreen.pairLabel),
                 onPressed: () => CameraPairingSheet.show(context),
               ),
-            ] else if (state.link == RemoteLink.refused && !state.demo) ...[
+            ] else if (state.link == RemoteLink.refused &&
+                !state.demo &&
+                !state.usb) ...[
               const SizedBox(height: Spacing.medium),
               const _RefusedSteps(),
               const SizedBox(height: Spacing.medium),
@@ -366,12 +380,27 @@ class _CameraCard extends StatelessWidget {
                 label: const Text(IntervalometerText.pairAgainLabel),
                 onPressed: () => CameraPairingSheet.show(context),
               ),
-            ] else if (state.link == RemoteLink.disconnected) ...[
+            ] else if (state.link == RemoteLink.disconnected && !state.usb) ...[
               const SizedBox(height: Spacing.medium),
               OutlinedButton.icon(
                 icon: const Icon(Icons.refresh),
                 label: const Text('Reconnect'),
                 onPressed: cubit.reconnect,
+              ),
+            ],
+            if (offerUsb) ...[
+              const SizedBox(height: Spacing.medium),
+              Text(
+                '${state.usbCamera?.name}: ${IntervalometerText.usbOffer}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: Spacing.small),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.usb),
+                label: const Text(IntervalometerText.useUsbLabel),
+                onPressed: cubit.useUsb,
               ),
             ],
           ],
@@ -739,7 +768,7 @@ class _StartBar extends StatelessWidget {
     if (state.link != RemoteLink.connected) {
       return 'Waiting for the camera…';
     }
-    return null;
+    return IntervalometerText.startBlock(state.startBlock, usb: state.usb);
   }
 
   @override

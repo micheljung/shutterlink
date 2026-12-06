@@ -66,6 +66,21 @@ class DemoShutterRemote implements ShutterRemote {
   Future<void> shoot() => _click();
 
   @override
+  Future<void> openExposure() => _click();
+
+  @override
+  Future<void> closeExposure() => _click();
+
+  @override
+  bool get canBulb => true;
+
+  @override
+  bool get canShoot => true;
+
+  @override
+  bool get canRecord => true;
+
+  @override
   Future<void> toggleRecording() => _click();
 
   @override

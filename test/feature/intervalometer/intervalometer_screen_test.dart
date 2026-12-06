@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shutterlink/app.dart';
+import 'package:shutterlink/data/intervalometer_repository.dart';
 import 'package:shutterlink/feature/intervalometer/camera_pairing_sheet.dart';
+import 'package:shutterlink/feature/intervalometer/interval_plan.dart';
 import 'package:shutterlink/feature/intervalometer/interval_presets.dart';
 import 'package:shutterlink/feature/intervalometer/intervalometer_cubit.dart';
 import 'package:shutterlink/feature/intervalometer/intervalometer_entry_card.dart';
@@ -13,7 +16,9 @@ import 'package:shutterlink/feature/intervalometer/plan_editor.dart';
 import 'package:shutterlink/ptpip/camera_client.dart';
 import 'package:shutterlink/remote/shutter_remote.dart';
 
+import '../../fakes/fake_live_service.dart';
 import '../../fakes/fake_shutter_remote.dart';
+import '../../fakes/fake_usb_camera_source.dart';
 import '../../fakes/test_app.dart';
 
 void main() {
@@ -223,5 +228,137 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Demo camera'), findsOneWidget);
     expect(find.text('Ready to shoot'), findsOneWidget);
+  });
+
+  group('USB camera', () {
+    late FakeUsbCameraSource source;
+    late IntervalometerCubit cubit;
+
+    setUp(() => source = FakeUsbCameraSource());
+
+    // Made inside the test, so its streams run on the test's clock.
+    Future<void> openScreen(WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({});
+      cubit = IntervalometerCubit(
+        repository: IntervalometerRepository(
+          await SharedPreferences.getInstance(),
+        ),
+        bluetooth: FakeRemoteBluetooth(),
+        usb: source,
+        service: FakeLiveService(),
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await cubit.close();
+      });
+      await tester.pumpWidget(
+        BlocProvider.value(
+          value: cubit,
+          child: const MaterialApp(home: IntervalometerScreen()),
+        ),
+      );
+      await tester.pump();
+    }
+
+    testWidgets('offers the camera on the cable and uses it', (tester) async {
+      await openScreen(tester);
+      expect(find.text(IntervalometerText.useUsbLabel), findsNothing);
+
+      expect(find.text(IntervalometerText.noCamera), findsOneWidget);
+
+      // The plug-in is emitted outside a frame, and a cubit's stream
+      // delivers in a microtask, which a pump runs only after its frame; so
+      // the first frame takes the new state and the next one shows it.
+      source.plugIn(FakeShutterControl());
+      await tester.pumpAndSettle();
+      expect(find.text(IntervalometerText.noCameraUsb), findsOneWidget);
+      await tester.ensureVisible(find.text(IntervalometerText.useUsbLabel));
+      await tester.tap(find.text(IntervalometerText.useUsbLabel));
+      await tester.pumpAndSettle();
+      await tester.pump();
+      expect(
+        find.text(IntervalometerText.usbReady, skipOffstage: false),
+        findsOneWidget,
+      );
+      expect(find.text('Canon EOS R', skipOffstage: false), findsOneWidget);
+      expect(find.text(IntervalometerText.useUsbLabel), findsNothing);
+      final start = find.widgetWithText(
+        FilledButton,
+        IntervalometerScreen.startLabel,
+      );
+      expect(tester.widget<FilledButton>(start).onPressed, isNotNull);
+    });
+
+    testWidgets('says plainly when the plan needs BULB', (tester) async {
+      source.plugIn(FakeShutterControl());
+      await openScreen(tester);
+      await cubit.useUsb();
+      cubit.setPlan(
+        const IntervalPlan(
+          control: ExposureControl.bulb,
+          exposure: Duration(seconds: 5),
+          interval: Duration(seconds: 20),
+        ),
+      );
+      await tester.pump();
+      await tester.ensureVisible(
+        find.text(
+          IntervalometerText.startBlock(StartBlock.needsBulb, usb: true)!,
+        ),
+      );
+      expect(
+        find.text(
+          IntervalometerText.startBlock(StartBlock.needsBulb, usb: true)!,
+        ),
+        findsOneWidget,
+      );
+      final start = find.widgetWithText(
+        FilledButton,
+        IntervalometerScreen.startLabel,
+      );
+      expect(tester.widget<FilledButton>(start).onPressed, isNull);
+    });
+
+    testWidgets('a stop whose close fails says to check the camera', (
+      tester,
+    ) async {
+      final shutter = FakeShutterControl(supportsBulb: true);
+      source.plugIn(shutter);
+      await openScreen(tester);
+      await cubit.useUsb();
+      cubit.setPlan(
+        const IntervalPlan(
+          control: ExposureControl.bulb,
+          exposure: Duration(seconds: 30),
+          interval: Duration(seconds: 31),
+        ),
+      );
+      await cubit.start();
+      await tester.pump(const Duration(seconds: 1));
+      expect(shutter.calls, ['bulbStart']);
+
+      shutter.error = const PtpResponseException(0x9126, 0x2002);
+      await cubit.stop();
+      await tester.pumpAndSettle();
+      expect(shutter.calls, ['bulbStart', 'bulbEnd']);
+      expect(cubit.state.run?.closeFailed, isTrue);
+      expect(
+        find.text(IntervalometerText.closeFailedStopped, skipOffstage: false),
+        findsOneWidget,
+      );
+      expect(
+        find.text(IntervalometerText.closeFailedRunning, skipOffstage: false),
+        findsNothing,
+      );
+    });
+
+    testWidgets('tells when the cable is pulled', (tester) async {
+      source.plugIn(FakeShutterControl());
+      await openScreen(tester);
+      await cubit.useUsb();
+      source.unplug();
+      await tester.pump();
+      expect(find.text(IntervalometerText.usbDisconnected), findsOneWidget);
+    });
   });
 }

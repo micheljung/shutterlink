@@ -2,6 +2,10 @@ abstract final class CanonEosOperation {
   static const setRemoteMode = 0x9114;
   static const setEventMode = 0x9115;
   static const getEvent = 0x9116;
+  static const bulbStart = 0x9125;
+  static const bulbEnd = 0x9126;
+  static const remoteReleaseOn = 0x9128;
+  static const remoteReleaseOff = 0x9129;
 }
 
 abstract final class CanonEosEvent {
@@ -24,6 +28,9 @@ abstract final class CanonEosProperty {
 abstract final class CanonEosMode {
   static const remoteModeOn = 1;
   static const eventModeOn = 1;
+
+  /// RemoteReleaseOn/Off parameter: shutter button fully pressed.
+  static const fullPress = 3;
 }
 
 abstract final class CanonObjectFormat {

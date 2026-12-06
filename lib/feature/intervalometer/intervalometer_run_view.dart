@@ -129,11 +129,11 @@ class _IntervalometerRunViewState extends State<IntervalometerRunView>
                         },
                       ),
                     if (run.closeFailed)
-                      const _Banner(
+                      _Banner(
                         icon: Icons.warning_amber_rounded,
-                        text:
-                            'An exposure could not be ended. It ends as soon as '
-                            'the camera is back; check the camera.',
+                        text: run.active
+                            ? IntervalometerText.closeFailedRunning
+                            : IntervalometerText.closeFailedStopped,
                       ),
                     if (state.notificationsDenied && run.active)
                       const _Banner(

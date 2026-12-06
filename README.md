@@ -102,13 +102,14 @@ account.
 
 <br clear="right">
 
-### Intervalometer over Bluetooth
+### Intervalometer over Bluetooth or USB
 
 <img src="docs/screenshots/intervalometer_running.png" width="200" align="right" alt="A running time-lapse: a dial with 15 of 300 shots, the open exposure counting down, and Pause and Stop">
 
 Time-lapses, star trails and long exposures, with the phone as the camera's
-Bluetooth remote. No Wi-Fi connection and no Canon remote needed, and the
-camera's battery lasts far longer than over Wi-Fi.
+remote, over Bluetooth or over the USB cable. No Wi-Fi connection and no
+Canon remote needed, and the camera's battery lasts far longer than over
+Wi-Fi.
 
 - **Start from a preset.** Clouds, Sunset, City at night, Stars, Day to
   night, Star trails or a single long exposure, then adjust anything.
@@ -133,6 +134,23 @@ mode to **Self-timer/Remote**. Works with Canon cameras that take the BR-E1
 remote, such as the EOS R, R5, R6, R7, R8, R10, R50, RP, M50, 90D and
 6D Mark II. See [docs/bluetooth-remote.md](docs/bluetooth-remote.md).
 
+**Or over USB.** With a camera connected by cable, the intervalometer offers
+**Use the USB camera**; nothing needs pairing.
+
+- **Canon EOS with remote release (the EOS R is the target):** photos and
+  BULB exposures. Bodies that only offer BULB over USB take BULB plans
+  only.
+- **Nikon and other PTP cameras:** photos at the camera's own shutter speed.
+  BULB and video plans are not offered; the screen says so.
+- Video plans need the Bluetooth remote on every camera.
+- If the cable drops, missed shots are counted and the app reconnects when
+  the camera is back (on Android by itself only with **Always open**
+  allowed). Disconnect asks first while a USB time-lapse runs.
+
+Shooting over USB, Canon BULB included, is unverified on real hardware on
+every camera, the EOS R too. Reports from cameras are welcome. See
+[docs/usb-intervalometer.md](docs/usb-intervalometer.md).
+
 <br clear="right">
 
 ### And also
@@ -148,7 +166,7 @@ remote, such as the EOS R, R5, R6, R7, R8, R10, R50, RP, M50, 90D and
 
 | Camera | Status |
 |---|---|
-| Canon EOS R | Works on Android, over Wi-Fi and USB |
+| Canon EOS R | Works on Android, over Wi-Fi and USB. The USB intervalometer is not tried yet |
 | Other Canon EOS DSLRs and mirrorless cameras since 2007 (CR3 and CR2 RAW) | Not tried yet; likely to work. Wi-Fi only on bodies with "Remote control (EOS Utility)"; the others need a USB cable |
 | Nikon DSLRs and Z cameras since 2007 (NEF RAW) | Experimental, USB only. Never tried on a real Nikon |
 | Other cameras that offer PTP ("PTP" or "PC connection" USB mode) | Basic support: JPEG only, and new shots are noticed a little later |
@@ -240,7 +258,8 @@ or to your Auto Upload destination.
 - If you change the camera's clock (or it resets), connect once or tap
   **Sync clock** before shooting the next Session, so photos aren't matched
   to the wrong person.
-- No live view. Remote shooting is Bluetooth only, for the intervalometer.
+- No live view. Remote shooting is for the intervalometer only, over
+  Bluetooth or USB.
 
 ## Contributing
 

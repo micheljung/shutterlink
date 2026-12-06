@@ -16,6 +16,12 @@ class FakeShutterRemote implements ShutterRemote {
   /// Each click takes this long to reach the camera.
   Duration clickTime = Duration.zero;
 
+  /// Each click waits for this while set.
+  Completer<void>? clickGate;
+
+  /// Failing clicks report the button as possibly still held.
+  bool failsHeld = false;
+
   @override
   String get name => 'EOS R';
 
@@ -53,12 +59,32 @@ class FakeShutterRemote implements ShutterRemote {
 
   Future<void> _click(String event) async {
     if (clickTime > Duration.zero) await Future<void>.delayed(clickTime);
-    if (failing) throw RemoteException('$event failed');
+    await clickGate?.future;
+    if (failing) {
+      throw failsHeld
+          ? ButtonHeldException('$event failed')
+          : RemoteException('$event failed');
+    }
     events.add(event);
   }
 
   @override
   Future<void> shoot() => _click('shoot');
+
+  @override
+  Future<void> openExposure() => _click('open');
+
+  @override
+  Future<void> closeExposure() => _click('close');
+
+  @override
+  bool canBulb = true;
+
+  @override
+  bool canShoot = true;
+
+  @override
+  bool canRecord = true;
 
   @override
   Future<void> toggleRecording() => _click('record');

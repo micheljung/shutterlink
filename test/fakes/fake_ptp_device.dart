@@ -281,6 +281,18 @@ class FakePtpDevice {
   /// Nikon GetEvent answers, one per poll; an empty event list when drained.
   final nikonEventQueue = <Uint8List>[];
   int getEventCount = 0;
+
+  /// InitiateCapture answers DeviceBusy this many times before accepting.
+  int initiateCaptureBusyResponses = 0;
+
+  /// Answers every shutter operation with this code instead of OK.
+  int? shutterFailureCode;
+
+  /// How many RemoteReleaseOff commands fail before one succeeds.
+  int remoteReleaseOffFailures = 0;
+
+  /// RemoteReleaseOn answers DeviceBusy this many times before accepting.
+  int remoteReleaseOnBusyResponses = 0;
   final receivedOpcodes = <int>[];
   int _partialBytesSent = 0;
 
@@ -381,6 +393,24 @@ class FakePtpDevice {
               ? Uint8List(2)
               : nikonEventQueue.removeAt(0),
         );
+      case PtpOperation.initiateCapture:
+        if (initiateCaptureBusyResponses > 0) {
+          initiateCaptureBusyResponses--;
+          return const FakePtpReply(PtpResponseCode.deviceBusy);
+        }
+        return FakePtpReply(shutterFailureCode ?? PtpResponseCode.ok);
+      case CanonEosOperation.remoteReleaseOn
+          when remoteReleaseOnBusyResponses > 0:
+        remoteReleaseOnBusyResponses--;
+        return const FakePtpReply(PtpResponseCode.deviceBusy);
+      case CanonEosOperation.remoteReleaseOff when remoteReleaseOffFailures > 0:
+        remoteReleaseOffFailures--;
+        return const FakePtpReply(PtpResponseCode.generalError);
+      case CanonEosOperation.remoteReleaseOn ||
+          CanonEosOperation.remoteReleaseOff ||
+          CanonEosOperation.bulbStart ||
+          CanonEosOperation.bulbEnd:
+        return FakePtpReply(shutterFailureCode ?? PtpResponseCode.ok);
       case PtpOperation.closeSession ||
           CanonEosOperation.setRemoteMode ||
           CanonEosOperation.setEventMode:

@@ -4,9 +4,11 @@ import 'dart:typed_data';
 import '../camera_client.dart';
 import '../camera_profile.dart';
 import '../dataset.dart';
+import '../initiate_capture_shutter.dart';
 import '../ptp_constants.dart';
 import '../ptp_protocol_exception.dart';
 import '../ptp_session.dart';
+import '../shutter_control.dart';
 import 'nikon_constants.dart';
 import 'nikon_events.dart';
 
@@ -16,7 +18,11 @@ const _nikonRawExtensions = ['.NEF', '.NRW'];
 /// Nikon bodies over PTP: NEF files are listed, and new shots arrive through
 /// the vendor GetEvent operation when the body offers it.
 class NikonProfile implements CameraProfile {
-  const NikonProfile();
+  const NikonProfile({
+    this.shutterBusyRetry = InitiateCaptureShutter.defaultBusyRetry,
+  });
+
+  final RetryPolicy shutterBusyRetry;
 
   @override
   String get id => 'nikon';
@@ -35,7 +41,12 @@ class NikonProfile implements CameraProfile {
     PtpDeviceInfo info,
     ProfileOptions options,
   ) async {
-    final connection = _NikonConnection(id, session, options.onEventData);
+    final connection = _NikonConnection(
+      id,
+      session,
+      options.onEventData,
+      InitiateCaptureShutter.from(session, info, busyRetry: shutterBusyRetry),
+    );
     if (info.operationsSupported.contains(NikonOperation.getEvent)) {
       connection._startPolling(options.eventPollInterval);
     }
@@ -44,12 +55,20 @@ class NikonProfile implements CameraProfile {
 }
 
 class _NikonConnection implements ProfileConnection {
-  _NikonConnection(this.profileId, this._session, this._onEventData) {
+  _NikonConnection(
+    this.profileId,
+    this._session,
+    this._onEventData,
+    this.shutter,
+  ) {
     _session.disconnected.then((_) => _stop());
   }
 
   @override
   final String profileId;
+
+  @override
+  final ShutterControl? shutter;
 
   final PtpSession _session;
   final void Function(Uint8List data)? _onEventData;

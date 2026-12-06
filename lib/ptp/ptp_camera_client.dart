@@ -12,6 +12,7 @@ import 'profile_registry.dart';
 import 'ptp_constants.dart';
 import 'ptp_session.dart';
 import 'ptp_transport.dart';
+import 'shutter_control.dart';
 
 const ptpDownloadChunkSize = 1024 * 1024;
 const _dcimFolderName = 'DCIM';
@@ -353,6 +354,9 @@ class PtpCameraClient implements CameraClient {
       release();
     }
   }
+
+  @override
+  ShutterControl? get shutter => _profile.shutter;
 
   @override
   bool get canDelete =>

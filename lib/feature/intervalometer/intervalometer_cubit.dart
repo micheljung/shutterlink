@@ -11,6 +11,7 @@ import '../../data/live_service.dart';
 import '../../remote/demo_remote.dart';
 import '../../remote/remote_bluetooth.dart';
 import '../../remote/shutter_remote.dart';
+import '../../remote/usb_shutter_remote.dart';
 import 'interval_plan.dart';
 import 'interval_presets.dart';
 import 'interval_run.dart';
@@ -25,6 +26,11 @@ class IntervalometerState extends Equatable {
     this.frameRate = IntervalPlan.defaultFrameRate,
     this.run,
     this.demo = false,
+    this.usb = false,
+    this.usbCamera,
+    this.canShoot = true,
+    this.canBulb = true,
+    this.canRecord = true,
     this.notificationsDenied = false,
   });
 
@@ -41,12 +47,39 @@ class IntervalometerState extends Equatable {
   /// The running or last run; null while setting up.
   final RunSnapshot? run;
   final bool demo;
+
+  /// The camera is the one on the USB cable.
+  final bool usb;
+
+  /// The camera on the USB cable, if one that can shoot is connected.
+  final RemoteCamera? usbCamera;
+
+  /// What the attached remote can do, as of its last connection.
+  final bool canShoot;
+  final bool canBulb;
+  final bool canRecord;
   final bool notificationsDenied;
 
   bool get running => run?.active ?? false;
 
+  /// Why the connected camera cannot run the plan, if it cannot.
+  StartBlock? get startBlock {
+    if (link != RemoteLink.connected) return null;
+    if (plan.control == ExposureControl.camera && !canShoot) {
+      return StartBlock.needsPhoto;
+    }
+    if (plan.bulb && !canBulb) return StartBlock.needsBulb;
+    if (plan.control == ExposureControl.video && !canRecord) {
+      return StartBlock.needsVideo;
+    }
+    return null;
+  }
+
   bool get canStart =>
-      camera != null && link == RemoteLink.connected && plan.isValid;
+      camera != null &&
+      link == RemoteLink.connected &&
+      plan.isValid &&
+      startBlock == null;
 
   IntervalPreset? get preset => IntervalPreset.of(plan);
 
@@ -60,6 +93,12 @@ class IntervalometerState extends Equatable {
     RunSnapshot? run,
     bool clearRun = false,
     bool? demo,
+    bool? usb,
+    RemoteCamera? usbCamera,
+    bool clearUsbCamera = false,
+    bool? canShoot,
+    bool? canBulb,
+    bool? canRecord,
     bool? notificationsDenied,
   }) => IntervalometerState(
     bluetooth: bluetooth ?? this.bluetooth,
@@ -69,6 +108,11 @@ class IntervalometerState extends Equatable {
     frameRate: frameRate ?? this.frameRate,
     run: clearRun ? null : run ?? this.run,
     demo: demo ?? this.demo,
+    usb: usb ?? this.usb,
+    usbCamera: clearUsbCamera ? null : usbCamera ?? this.usbCamera,
+    canShoot: canShoot ?? this.canShoot,
+    canBulb: canBulb ?? this.canBulb,
+    canRecord: canRecord ?? this.canRecord,
     notificationsDenied: notificationsDenied ?? this.notificationsDenied,
   );
 
@@ -81,6 +125,11 @@ class IntervalometerState extends Equatable {
     frameRate,
     run,
     demo,
+    usb,
+    usbCamera,
+    canShoot,
+    canBulb,
+    canRecord,
     notificationsDenied,
   ];
 }
@@ -93,11 +142,13 @@ class IntervalometerCubit extends Cubit<IntervalometerState> {
     required RemoteBluetooth bluetooth,
     required LiveService service,
     this._demoBluetooth = const DemoRemoteBluetooth(),
+    UsbCameraSource? usb,
     clocks.Clock? clock,
     void Function()? alarm,
   }) : _repository = repository,
        _bluetooth = bluetooth,
        _service = service,
+       _usb = usb,
        _clock = clock ?? clocks.clock,
        _alarm = alarm ?? _buzz,
        super(
@@ -105,23 +156,47 @@ class IntervalometerCubit extends Cubit<IntervalometerState> {
            camera: repository.camera,
            plan: repository.plan,
            frameRate: repository.frameRate,
+           usbCamera: _usbCameraOf(usb),
          ),
        ) {
     _bluetoothStates = bluetooth.states.listen(
       (bluetooth) => emit(state.copyWith(bluetooth: bluetooth)),
     );
     _stopRequests = service.stopRequests.listen((_) => unawaited(stop()));
+    _usbChanges = usb?.changes.listen((_) => _usbChanged());
   }
+
+  /// The USB camera as a pick for the screen; null unless it can shoot.
+  static RemoteCamera? _usbCameraOf(UsbCameraSource? source) {
+    final client = source?.client;
+    if (client == null || client.shutter == null) return null;
+    return RemoteCamera(id: usbCameraId, name: UsbShutterRemote.nameOf(client));
+  }
+
+  /// The cable's camera may have changed, even with the link unchanged:
+  /// the camera shown and what it can do follow it.
+  void _usbChanged() {
+    final camera = _usbCameraOf(_usb);
+    emit(state.copyWith(usbCamera: camera, clearUsbCamera: camera == null));
+    if (!state.usb) return;
+    if (camera != null) emit(state.copyWith(camera: camera));
+    final remote = _remote;
+    if (remote != null) _syncCapabilities(remote);
+  }
+
+  static const usbCameraId = 'usb';
 
   final IntervalometerRepository _repository;
   final RemoteBluetooth _bluetooth;
   final RemoteBluetooth _demoBluetooth;
+  final UsbCameraSource? _usb;
   final LiveService _service;
   final clocks.Clock _clock;
   final void Function() _alarm;
 
   late final StreamSubscription<BluetoothState> _bluetoothStates;
   late final StreamSubscription<void> _stopRequests;
+  StreamSubscription<void>? _usbChanges;
   StreamSubscription<RemoteLink>? _links;
   StreamSubscription<RunSnapshot>? _snapshots;
   ShutterRemote? _remote;
@@ -149,8 +224,17 @@ class IntervalometerCubit extends Cubit<IntervalometerState> {
   }
 
   Future<void> _reattach() async {
+    if (state.usb) {
+      // The USB remote is let go like any other, e.g. for the pairing
+      // sheet; a fresh one follows the cable again.
+      final usb = _usb;
+      if (usb == null || _remote != null || _opening || _pairing) return;
+      await _attach(UsbShutterRemote(usb));
+      return;
+    }
     if (state.camera == null ||
         state.demo ||
+        state.usb ||
         _remote != null ||
         _opening ||
         _pairing) {
@@ -164,6 +248,7 @@ class IntervalometerCubit extends Cubit<IntervalometerState> {
       if (!_screenOpen ||
           camera == null ||
           state.demo ||
+          state.usb ||
           _remote != null ||
           _pairing) {
         return;
@@ -194,15 +279,18 @@ class IntervalometerCubit extends Cubit<IntervalometerState> {
   Future<void> _release() async {
     if (state.running || _screenOpen) return;
     await _detach();
-    if (!state.demo) return;
-    // The demo ends with its screen; the paired camera is back next time.
+    if (!state.demo && !state.usb) return;
+    // The demo and the USB camera end with the screen; the paired camera is
+    // back next time. A run whose exposure may still be open stays, so its
+    // warning is seen, until it is dismissed.
     final paired = _repository.camera;
     emit(
       state.copyWith(
         camera: paired,
         clearCamera: paired == null,
         demo: false,
-        clearRun: true,
+        usb: false,
+        clearRun: !(state.run?.closeFailed ?? false),
       ),
     );
   }
@@ -232,15 +320,37 @@ class IntervalometerCubit extends Cubit<IntervalometerState> {
     await _detach();
     final demo = camera == DemoRemoteBluetooth.camera;
     if (!demo) await _repository.setCamera(camera);
-    emit(state.copyWith(camera: camera, demo: demo));
+    emit(state.copyWith(camera: camera, demo: demo, usb: false));
     await _attach(remote);
   }
 
+  /// Fires the shutter over the USB cable instead of Bluetooth. Like the
+  /// demo, it is not saved.
+  Future<void> useUsb() async {
+    final source = _usb;
+    final camera = state.usbCamera;
+    if (source == null || camera == null || state.running) return;
+    _pairing = false;
+    await _detach();
+    emit(state.copyWith(camera: camera, demo: false, usb: true));
+    await _attach(UsbShutterRemote(source));
+  }
+
+  /// Forgets the paired camera; for the USB camera, only stops using it,
+  /// and the paired camera is back.
   Future<void> forgetCamera() async {
     if (state.running) return;
     await _detach();
+    if (state.usb) {
+      final paired = _repository.camera;
+      emit(
+        state.copyWith(camera: paired, clearCamera: paired == null, usb: false),
+      );
+      if (_screenOpen) await _reattach();
+      return;
+    }
     await _repository.setCamera(null);
-    emit(state.copyWith(clearCamera: true, demo: false));
+    emit(state.copyWith(clearCamera: true, demo: false, usb: false));
   }
 
   Future<void> reconnect() async {
@@ -258,6 +368,7 @@ class IntervalometerCubit extends Cubit<IntervalometerState> {
     _links = remote.links.listen(_linkChanged);
     emit(state.copyWith(link: remote.link));
     await _connect(remote);
+    _syncCapabilities(remote);
   }
 
   Future<void> _connect(ShutterRemote remote) async {
@@ -273,7 +384,10 @@ class IntervalometerCubit extends Cubit<IntervalometerState> {
     _remote = null;
     await _links?.cancel();
     _links = null;
-    await remote?.disconnect();
+    // A USB remote is made per attach, so it is disposed for good.
+    await (remote is UsbShutterRemote
+        ? remote.dispose()
+        : remote?.disconnect());
     if (!isClosed) emit(state.copyWith(link: RemoteLink.disconnected));
   }
 
@@ -281,8 +395,23 @@ class IntervalometerCubit extends Cubit<IntervalometerState> {
     final lost =
         state.link == RemoteLink.connected && link != RemoteLink.connected;
     emit(state.copyWith(link: link));
+    final remote = _remote;
+    if (remote != null) _syncCapabilities(remote);
     if (lost && state.running) _alarm();
     _updateService();
+  }
+
+  /// Remembers what a connected [remote] can do; kept while it is away.
+  /// The one place the capabilities are taken from a remote.
+  void _syncCapabilities(ShutterRemote remote) {
+    if (remote.link != RemoteLink.connected) return;
+    emit(
+      state.copyWith(
+        canShoot: remote.canShoot,
+        canBulb: remote.canBulb,
+        canRecord: remote.canRecord,
+      ),
+    );
   }
 
   void setPlan(IntervalPlan plan) {
@@ -399,6 +528,7 @@ class IntervalometerCubit extends Cubit<IntervalometerState> {
   Future<void> close() async {
     await _bluetoothStates.cancel();
     await _stopRequests.cancel();
+    await _usbChanges?.cancel();
     await _snapshots?.cancel();
     await _run?.dispose();
     await _detach();

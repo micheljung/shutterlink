@@ -12,7 +12,8 @@ import 'intervalometer_text.dart';
 class IntervalometerEntryCard extends StatelessWidget {
   const IntervalometerEntryCard({super.key});
 
-  static const subtitle = 'Time-lapses and long exposures over Bluetooth';
+  static const subtitle =
+      'Time-lapses and long exposures over Bluetooth or USB';
 
   static const _radius = 20.0;
   static const _iconRadius = 22.0;

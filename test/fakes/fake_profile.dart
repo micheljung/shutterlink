@@ -5,6 +5,7 @@ import 'package:shutterlink/ptp/camera_profile.dart';
 import 'package:shutterlink/ptp/dataset.dart';
 import 'package:shutterlink/ptp/ptp_constants.dart';
 import 'package:shutterlink/ptp/ptp_session.dart';
+import 'package:shutterlink/ptp/shutter_control.dart';
 
 /// A vendor profile that exists only in tests: it claims cameras whose
 /// manufacturer is 'Fake' and announces whatever the test adds to [events].
@@ -47,6 +48,9 @@ class _FakeProfileConnection implements ProfileConnection {
   @override
   RetryPolicy get deleteBusyRetry =>
       const RetryPolicy(attempts: 3, delay: Duration(milliseconds: 1));
+
+  @override
+  ShutterControl? get shutter => null;
 
   @override
   Future<void> detach() async {}
