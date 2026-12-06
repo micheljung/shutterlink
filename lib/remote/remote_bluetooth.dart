@@ -86,17 +86,10 @@ class BleRemoteBluetooth implements RemoteBluetooth {
   /// Anything nearby may advertise the camera's service; a flood of them
   /// must not grow the list without end.
   static const maxFound = 20;
-  static const _maxNameLength = 32;
-  static final _invisible = RegExp(
-    '[\u0000-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]',
-  );
 
   /// The advertised name, without control or direction characters.
-  static String cameraName(String advertised) {
-    final clean = advertised.replaceAll(_invisible, '').trim();
-    if (clean.isEmpty) return unnamedCamera;
-    return String.fromCharCodes(clean.runes.take(_maxNameLength));
-  }
+  static String cameraName(String advertised) =>
+      cleanCameraName(advertised, fallback: unnamedCamera);
 
   @override
   Stream<List<RemoteCamera>> scan() {

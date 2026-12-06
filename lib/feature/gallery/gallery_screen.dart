@@ -5,11 +5,11 @@ import '../../data/download_history.dart';
 import '../../data/settings_repository.dart';
 import '../../demo/demo_shutter_button.dart';
 import '../../ptpip/camera_client.dart';
-import '../connect/connect_cubit.dart';
 import '../download/download_cubit.dart';
 import '../download/download_sheet.dart';
 import '../download/download_state.dart';
 import '../history/download_history_cubit.dart';
+import '../mode/disconnect_guard.dart';
 import '../mode/mode_back_button.dart';
 import '../mode/mode_host.dart';
 import '../settings/settings_cubit.dart';
@@ -116,7 +116,7 @@ class _GalleryView extends StatelessWidget {
               icon: const Icon(Icons.link_off),
               onPressed: state.deleting
                   ? null
-                  : context.read<ConnectCubit>().disconnect,
+                  : () => DisconnectGuard.disconnect(context),
             ),
           ],
         ),

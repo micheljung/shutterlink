@@ -26,6 +26,47 @@ abstract final class IntervalometerText {
   ];
   static const pairAgainLabel = 'Pair again';
 
+  static const noCamera =
+      'Pair your Canon once over Bluetooth. No Wi-Fi needed, and the '
+      'camera battery lasts far longer.';
+  static const noCameraUsb =
+      'Use the camera on the USB cable below, or pair your Canon once over '
+      'Bluetooth.';
+
+  static const useUsbLabel = 'Use the USB camera';
+  static const usbReady = 'Connected over USB, ready to shoot';
+  static const usbConnecting = 'Reconnecting over USB…';
+  static const usbDisconnected =
+      'The USB camera is not connected. Plug in the cable and switch the '
+      'camera on.';
+  static const usbOffer =
+      'The camera on the USB cable can fire the shutter, no pairing needed.';
+
+  /// A bulb exposure or clip could not be ended. While the run goes on it
+  /// is ended once the camera is back; after a stop nothing tries again.
+  static const closeFailedRunning =
+      'An exposure could not be ended. It ends as soon as the camera is '
+      'back; check the camera.';
+  static const closeFailedStopped =
+      'The last exposure could not be ended and may still be running. '
+      'Check the camera and end it there.';
+
+  /// Why the camera on the cable cannot run the plan, or null.
+  static String? startBlock(StartBlock? block, {required bool usb}) {
+    final over = usb ? 'the USB camera' : 'this camera';
+    return switch (block) {
+      StartBlock.needsPhoto =>
+        'This camera only offers BULB over USB. Choose a BULB plan.',
+      StartBlock.needsBulb =>
+        'This plan needs BULB, which $over cannot do over its connection. '
+            'Use a plan with the camera\'s own shutter speed.',
+      StartBlock.needsVideo =>
+        'This plan records video, which $over cannot start over its '
+            'connection. Use a photo plan.',
+      null => null,
+    };
+  }
+
   /// "45 s", "2.5 s", "12 min 30 s", "1 h 5 min".
   static String duration(Duration duration) {
     final hours = duration.inHours;

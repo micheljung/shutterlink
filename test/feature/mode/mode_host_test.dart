@@ -15,7 +15,9 @@ import 'package:shutterlink/feature/download/download_cubit.dart';
 import 'package:shutterlink/feature/download/download_state.dart';
 import 'package:shutterlink/feature/gallery/gallery_screen.dart';
 import 'package:shutterlink/feature/gallery/thumbnail_tile.dart';
+import 'package:shutterlink/feature/intervalometer/intervalometer_cubit.dart';
 import 'package:shutterlink/feature/live_share/live_share_screen.dart';
+import 'package:shutterlink/feature/mode/disconnect_guard.dart';
 import 'package:shutterlink/feature/mode/mode_back_button.dart';
 import 'package:shutterlink/feature/mode/mode_cubit.dart';
 import 'package:shutterlink/feature/mode/mode_picker_screen.dart';
@@ -37,6 +39,7 @@ import 'package:shutterlink/upload/provider_preset.dart';
 import 'package:shutterlink/usb/usb_camera_platform.dart';
 
 import '../../fakes/fake_camera_client.dart';
+import '../../fakes/fake_usb_camera_source.dart';
 import '../../fakes/fake_usb_camera_watcher.dart';
 import '../../fakes/recording_binder.dart' show unreachable;
 import '../../fakes/spy_sessions_dependencies.dart';
@@ -814,6 +817,76 @@ void main() {
       expect(watcher.permissionRequests, [canon, canon]);
       expect(overlay, findsNothing);
       expect(find.text('Photos (2)'), findsOneWidget);
+    });
+
+    /// Connects over the cable and starts a time-lapse on it.
+    Future<IntervalometerCubit> runOverUsb(WidgetTester tester) async {
+      answers.add(FakeCameraClient(photos(1))..shutter = FakeShutterControl());
+      await pumpApp(tester, usb: FakeUsbCameraPlatform(watcher));
+      watcher.attach(canon);
+      await tester.pumpAndSettle();
+      final intervalometer = home(tester).read<IntervalometerCubit>();
+      await intervalometer.useUsb();
+      await intervalometer.start();
+      await tester.pump();
+      expect(intervalometer.state.running, isTrue);
+      expect(intervalometer.state.usb, isTrue);
+      return intervalometer;
+    }
+
+    Future<void> disconnectAfterAsking(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('Disconnect'));
+      await tester.pumpAndSettle();
+      expect(find.text(DisconnectGuard.text), findsOneWidget);
+      await tester.tap(find.text(DisconnectGuard.cancelLabel));
+      await tester.pumpAndSettle();
+      expect(find.text(DisconnectGuard.text), findsNothing);
+      expect(connectScreenButton, findsNothing);
+
+      await tester.tap(find.byTooltip('Disconnect'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(DisconnectGuard.disconnectLabel),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(connectScreenButton, findsOneWidget);
+    }
+
+    testWidgets('the picker asks before a disconnect ends a USB time-lapse', (
+      tester,
+    ) async {
+      final intervalometer = await runOverUsb(tester);
+      expect(find.byType(ModePickerScreen), findsOneWidget);
+      await disconnectAfterAsking(tester);
+      await intervalometer.stop();
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('Browse asks before a disconnect ends a USB time-lapse', (
+      tester,
+    ) async {
+      final intervalometer = await runOverUsb(tester);
+      await pick(tester, OperatingMode.browse);
+      expect(find.byType(GalleryScreen), findsOneWidget);
+      await disconnectAfterAsking(tester);
+      await intervalometer.stop();
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('a disconnect without a USB time-lapse does not ask', (
+      tester,
+    ) async {
+      answers.add(FakeCameraClient(photos(1))..shutter = FakeShutterControl());
+      await pumpApp(tester, usb: FakeUsbCameraPlatform(watcher));
+      watcher.attach(canon);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Disconnect'));
+      await tester.pumpAndSettle();
+      expect(find.text(DisconnectGuard.text), findsNothing);
+      expect(connectScreenButton, findsOneWidget);
     });
   });
 }

@@ -64,9 +64,9 @@ void main() {
       async.elapse(Duration.zero);
       expect(run.snapshot.phase, RunPhase.exposing);
       async.elapse(const Duration(milliseconds: 1999));
-      expect(remote.events, ['shoot']);
+      expect(remote.events, ['open']);
       async.elapse(const Duration(milliseconds: 1));
-      expect(remote.events, ['shoot', 'shoot']);
+      expect(remote.events, ['open', 'close']);
       expect(run.snapshot.phase, RunPhase.waiting);
       async.elapse(const Duration(seconds: 8));
       expect(
@@ -143,8 +143,71 @@ void main() {
       async.elapse(const Duration(seconds: 3));
       run.stop();
       async.flushMicrotasks();
-      expect(remote.events, ['shoot', 'shoot']);
+      expect(remote.events, ['open', 'close']);
       expect(run.snapshot.phase, RunPhase.stopped);
+    });
+  });
+
+  const longBulb = IntervalPlan(
+    control: ExposureControl.bulb,
+    exposure: Duration(seconds: 30),
+    interval: Duration(seconds: 31),
+    shots: 3,
+  );
+
+  test('the stopped snapshot comes only after the closing click', () {
+    fakeAsync((async) {
+      final run = runOf(async, longBulb);
+      async.elapse(const Duration(seconds: 3));
+      remote.clickTime = const Duration(seconds: 2);
+      final phases = <RunPhase>[];
+      final eventsAtSnapshot = <List<String>>[];
+      run.snapshots.listen((s) {
+        phases.add(s.phase);
+        eventsAtSnapshot.add([...remote.events]);
+      });
+      run.stop();
+      async.elapse(const Duration(seconds: 1));
+      expect(run.snapshot.phase, RunPhase.exposing);
+      async.elapse(const Duration(seconds: 1));
+      expect(phases, [RunPhase.stopped]);
+      expect(eventsAtSnapshot, [
+        ['open', 'close'],
+      ]);
+      expect(run.snapshot.closeFailed, isFalse);
+    });
+  });
+
+  test('stop sends the close even while the link says it is away', () {
+    fakeAsync((async) {
+      final run = runOf(async, longBulb);
+      async.elapse(const Duration(seconds: 3));
+      remote.setLink(RemoteLink.connecting);
+      run.stop();
+      async.flushMicrotasks();
+      expect(remote.events, ['open', 'close']);
+      expect(run.snapshot.phase, RunPhase.stopped);
+      expect(run.snapshot.closeFailed, isFalse);
+    });
+  });
+
+  test('a close that fails at the stop shows in the stopped snapshot', () {
+    fakeAsync((async) {
+      final run = runOf(async, longBulb);
+      async.elapse(const Duration(seconds: 3));
+      remote
+        ..failing = true
+        ..setLink(RemoteLink.disconnected);
+      run.stop();
+      async.flushMicrotasks();
+      expect(run.snapshot.phase, RunPhase.stopped);
+      expect(run.snapshot.closeFailed, isTrue);
+      // Nothing tries again after the stop.
+      remote
+        ..failing = false
+        ..setLink(RemoteLink.connected);
+      async.elapse(const Duration(minutes: 1));
+      expect(remote.events, ['open']);
     });
   });
 
@@ -168,8 +231,102 @@ void main() {
       remote.setLink(RemoteLink.connecting);
       remote.setLink(RemoteLink.connected);
       async.flushMicrotasks();
-      expect(remote.events, ['shoot', 'shoot']);
+      expect(remote.events, ['open', 'close']);
       expect(run.snapshot.phase, RunPhase.finished);
+    });
+  });
+
+  const oneBulb = IntervalPlan(
+    control: ExposureControl.bulb,
+    exposure: Duration(seconds: 5),
+    interval: Duration(seconds: 6),
+    shots: 1,
+  );
+
+  test('a last close the connected camera refuses is retried, then the run '
+      'ends saying so', () {
+    fakeAsync((async) {
+      final run = runOf(async, oneBulb);
+      async.elapse(Duration.zero);
+      remote.failing = true;
+      async.elapse(const Duration(seconds: 5));
+      expect(run.snapshot.closeFailed, isTrue);
+      expect(run.snapshot.active, isTrue);
+      async.elapse(
+        IntervalRun.closeRetryDelay * (IntervalRun.closeRetries - 1),
+      );
+      expect(run.snapshot.active, isTrue);
+      async.elapse(IntervalRun.closeRetryDelay);
+      expect(run.snapshot.phase, RunPhase.finished);
+      expect(run.snapshot.closeFailed, isTrue);
+      async.elapse(const Duration(minutes: 1));
+      expect(remote.events, ['open']);
+    });
+  });
+
+  test('a last close taken on a retry finishes the run', () {
+    fakeAsync((async) {
+      final run = runOf(async, oneBulb);
+      async.elapse(Duration.zero);
+      remote.failing = true;
+      async.elapse(const Duration(seconds: 5));
+      remote.failing = false;
+      async.elapse(IntervalRun.closeRetryDelay);
+      expect(remote.events, ['open', 'close']);
+      expect(run.snapshot.phase, RunPhase.finished);
+      expect(run.snapshot.closeFailed, isFalse);
+    });
+  });
+
+  test('a photo that may leave the button held is released like an '
+      'exposure', () {
+    fakeAsync((async) {
+      final run = runOf(
+        async,
+        const IntervalPlan(interval: Duration(seconds: 5), shots: 3),
+      );
+      remote
+        ..failing = true
+        ..failsHeld = true;
+      async.elapse(Duration.zero);
+      expect(run.snapshot.missed, 1);
+      expect(run.snapshot.closeFailed, isTrue);
+      remote.failing = false;
+      async.elapse(const Duration(seconds: 5));
+      // The slot goes to the release.
+      expect(remote.events, ['close']);
+      expect(run.snapshot.missed, 2);
+      expect(run.snapshot.closeFailed, isFalse);
+      async.elapse(const Duration(seconds: 5));
+      expect(remote.events, ['close', 'shoot']);
+      expect(run.snapshot.phase, RunPhase.finished);
+    });
+  });
+
+  test('a stop releases a button a photo may have left held', () {
+    fakeAsync((async) {
+      final run = runOf(
+        async,
+        const IntervalPlan(interval: Duration(seconds: 5), shots: 3),
+      );
+      remote
+        ..failing = true
+        ..failsHeld = true;
+      async.elapse(Duration.zero);
+      run.stop();
+      async.flushMicrotasks();
+      expect(run.snapshot.phase, RunPhase.stopped);
+      expect(run.snapshot.closeFailed, isTrue);
+    });
+  });
+
+  test('dispose before start does nothing', () {
+    fakeAsync((async) {
+      final run = IntervalRun(plan: const IntervalPlan(), remote: remote);
+      expect(run.dispose, returnsNormally);
+      async.flushMicrotasks();
+      expect(run.snapshot.phase, RunPhase.stopped);
+      expect(remote.events, isEmpty);
     });
   });
 
@@ -234,7 +391,7 @@ void main() {
       async.elapse(const Duration(milliseconds: 100));
       run.stop();
       async.elapse(const Duration(minutes: 1));
-      expect(remote.events, ['shoot', 'shoot']);
+      expect(remote.events, ['open', 'close']);
       expect(run.snapshot.phase, RunPhase.stopped);
     });
   });
@@ -254,7 +411,7 @@ void main() {
       async.elapse(const Duration(seconds: 10, milliseconds: 400));
       run.stop();
       async.elapse(const Duration(minutes: 1));
-      expect(remote.events, ['shoot', 'shoot']);
+      expect(remote.events, ['open', 'close']);
     });
   });
 
@@ -318,6 +475,17 @@ void main() {
       run.pause();
       async.flushMicrotasks();
       expect(remote.events, isEmpty);
+    });
+  });
+
+  test('a photo plan on the camera shutter only shoots', () {
+    fakeAsync((async) {
+      runOf(
+        async,
+        const IntervalPlan(interval: Duration(seconds: 5), shots: 2),
+      );
+      async.elapse(const Duration(seconds: 5));
+      expect(remote.events, ['shoot', 'shoot']);
     });
   });
 }

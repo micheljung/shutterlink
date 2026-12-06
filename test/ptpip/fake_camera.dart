@@ -322,6 +322,7 @@ Future<PtpIpCameraClient> connectTo(
   CameraIdentity? identity,
   Duration eventPollInterval = testPollInterval,
   PacketTap? packetTap,
+  ProfileRegistry registry = defaultProfileRegistry,
 }) => PtpIpCameraClient.connect(
   host: InternetAddress.loopbackIPv4.address,
   port: camera.port,
@@ -330,4 +331,5 @@ Future<PtpIpCameraClient> connectTo(
   responseTimeout: testResponseTimeout,
   eventPollInterval: eventPollInterval,
   packetTap: packetTap,
+  registry: registry,
 );

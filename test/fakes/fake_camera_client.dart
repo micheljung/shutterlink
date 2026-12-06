@@ -5,6 +5,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shutterlink/data/photo_saver.dart';
 import 'package:shutterlink/feature/gallery/thumbnail_cache.dart';
+import 'package:shutterlink/ptp/shutter_control.dart';
 import 'package:shutterlink/ptpip/camera_client.dart';
 import 'package:shutterlink/ptpip/canon_eos.dart';
 
@@ -41,6 +42,10 @@ class FakeCameraClient implements CameraClient {
   final List<CameraObject> objects;
   @override
   final bool canDelete;
+
+  /// What [shutter] returns.
+  @override
+  ShutterControl? shutter;
   final deleted = <int>[];
   Set<int> deleteDenied = {};
   Completer<void>? deleteGate;
@@ -71,13 +76,16 @@ class FakeCameraClient implements CameraClient {
   DateTime? cameraTimeValue;
   Duration? cameraLag;
 
+  /// The model [deviceInfo] reports.
+  String model = 'Canon EOS R';
+
   @override
-  CameraDeviceInfo get deviceInfo => const CameraDeviceInfo(
+  CameraDeviceInfo get deviceInfo => CameraDeviceInfo(
     manufacturer: 'Canon Inc.',
-    model: 'Canon EOS R',
+    model: model,
     deviceVersion: '1-0',
     serialNumber: '1',
-    operationsSupported: [],
+    operationsSupported: const [],
   );
 
   @override

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'camera_client.dart';
 import 'dataset.dart';
 import 'ptp_session.dart';
+import 'shutter_control.dart';
 
 /// Vendor behaviour on top of standard PTP, chosen from the DeviceInfo.
 abstract interface class CameraProfile {
@@ -37,6 +38,9 @@ abstract interface class ProfileConnection {
   Future<DateTime?> fallbackCameraTime();
 
   RetryPolicy get deleteBusyRetry;
+
+  /// Fires the shutter, or null when the camera offers no remote capture.
+  ShutterControl? get shutter;
 
   /// Stops event delivery and runs the vendor goodbye, if any.
   Future<void> detach();

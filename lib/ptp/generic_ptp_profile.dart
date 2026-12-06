@@ -1,13 +1,19 @@
 import 'camera_client.dart';
 import 'camera_profile.dart';
 import 'dataset.dart';
+import 'initiate_capture_shutter.dart';
 import 'ptp_constants.dart';
 import 'ptp_session.dart';
+import 'shutter_control.dart';
 
 /// Standard PTP only, for cameras no vendor profile claims. New shots are
 /// found by re-scanning folders, and only JPEGs are shown.
 class GenericPtpProfile implements CameraProfile {
-  const GenericPtpProfile();
+  const GenericPtpProfile({
+    this.shutterBusyRetry = InitiateCaptureShutter.defaultBusyRetry,
+  });
+
+  final RetryPolicy shutterBusyRetry;
 
   @override
   String get id => 'generic-ptp';
@@ -23,14 +29,20 @@ class GenericPtpProfile implements CameraProfile {
     PtpSession session,
     PtpDeviceInfo info,
     ProfileOptions options,
-  ) async => _GenericConnection(id);
+  ) async => _GenericConnection(
+    id,
+    InitiateCaptureShutter.from(session, info, busyRetry: shutterBusyRetry),
+  );
 }
 
 class _GenericConnection implements ProfileConnection {
-  _GenericConnection(this.profileId);
+  _GenericConnection(this.profileId, this.shutter);
 
   @override
   final String profileId;
+
+  @override
+  final ShutterControl? shutter;
 
   @override
   Stream<ProfileEvent> get events => const Stream.empty();

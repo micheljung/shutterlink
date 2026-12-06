@@ -133,6 +133,11 @@ class IntervalRun {
   static const wakeFrom = Duration(minutes: 2);
   static const wakeLead = Duration(seconds: 5);
 
+  /// After the last shot, a close the connected camera refused is tried
+  /// again this often, this many times, before the run ends without it.
+  static const closeRetryDelay = Duration(seconds: 3);
+  static const closeRetries = 5;
+
   final IntervalPlan plan;
   final ShutterRemote _remote;
   final clocks.Clock _clock;
@@ -146,20 +151,32 @@ class IntervalRun {
   Timer? _shotTimer;
   Timer? _wakeTimer;
   Timer? _closeTimer;
+  Timer? _retryTimer;
 
-  /// A bulb exposure or clip is running on the camera.
+  /// A bulb exposure or clip is running on the camera, or its button may
+  /// still be held.
   bool _open = false;
+
+  /// Closing clicks the connected camera refused in a row.
+  int _closeFailures = 0;
 
   /// The click on its way to the camera; a stop waits for it, since a click
   /// toggles BULB and recordings.
   Future<bool>? _clicking;
   StreamSubscription<RemoteLink>? _links;
 
+  /// Set once [stop] was called; the stopped snapshot follows once a
+  /// running exposure or clip was ended, or could not be.
+  Future<void>? _stopping;
+
   RunSnapshot get snapshot => _snapshot;
 
   Stream<RunSnapshot> get snapshots => _snapshots.stream;
 
-  bool get _due => _snapshot.active && _snapshot.phase != RunPhase.paused;
+  /// Running and not being stopped.
+  bool get _live => _snapshot.active && _stopping == null;
+
+  bool get _due => _live && _snapshot.phase != RunPhase.paused;
 
   bool get _allUsed {
     final shots = plan.shots;
@@ -181,7 +198,16 @@ class IntervalRun {
     _wakeTimer?.cancel();
     if (!_due) return;
     if (_allUsed) {
-      if (!_open) _finish(RunPhase.finished);
+      if (!_open) {
+        _finish(RunPhase.finished);
+      } else if (_closeFailures > closeRetries) {
+        // It may still be running; the last snapshot says so.
+        _finish(RunPhase.finished, closeFailed: true);
+      } else if (_remote.link == RemoteLink.connected) {
+        _retryTimer?.cancel();
+        _retryTimer = Timer(closeRetryDelay, _close);
+      }
+      // Otherwise the camera's return closes it.
       return;
     }
     final due = _dueAt(_index);
@@ -231,15 +257,16 @@ class IntervalRun {
     }
     final clicked = await _click();
     if (!clicked) {
-      if (!_snapshot.active) return;
-      _emit(_with(missed: missed + 1));
+      if (!_live) return;
+      // A click that left the button held is closed like an exposure.
+      _emit(_with(missed: missed + 1, closeFailed: _open ? true : null));
       _scheduleNext();
       return;
     }
     final taken = _snapshot.taken + 1;
     final paused = _snapshot.phase == RunPhase.paused;
     if (!plan.timed) {
-      if (!_snapshot.active) return;
+      if (!_live) return;
       _emit(
         _with(
           phase: paused ? RunPhase.paused : RunPhase.waiting,
@@ -253,7 +280,7 @@ class IntervalRun {
     }
     // Opened: a stop that came meanwhile closes it right after this.
     _open = true;
-    if (!_snapshot.active) return;
+    if (!_live) return;
     final length = plan.exposureAt(index);
     _emit(
       _with(
@@ -271,18 +298,27 @@ class IntervalRun {
 
   /// Callers await the same future as [stop], and before it, so a stop sees
   /// what the click did.
-  Future<bool> _click() {
-    final click = _sendClick().whenComplete(() => _clicking = null);
+  Future<bool> _click({bool closing = false}) {
+    final click = _sendClick(closing: closing)
+        .whenComplete(() => _clicking = null);
     _clicking = click;
     return click;
   }
 
-  Future<bool> _sendClick() async {
+  Future<bool> _sendClick({required bool closing}) async {
     try {
-      await (plan.control == ExposureControl.video
-          ? _remote.toggleRecording()
-          : _remote.shoot());
+      await switch (plan.control) {
+        ExposureControl.video => _remote.toggleRecording(),
+        ExposureControl.bulb ||
+        ExposureControl.camera when closing => _remote.closeExposure(),
+        ExposureControl.bulb => _remote.openExposure(),
+        ExposureControl.camera => _remote.shoot(),
+      };
       return true;
+    } on ButtonHeldException {
+      // Ended by a closing click, as an open exposure is.
+      _open = true;
+      return false;
     } on Exception {
       // Any failure counts as a missed shot; the schedule must go on.
       return false;
@@ -292,16 +328,20 @@ class IntervalRun {
   /// Ends the running exposure or clip, then waits for the next shot.
   Future<void> _close() async {
     _closeTimer?.cancel();
+    _retryTimer?.cancel();
     if (!_open || _clicking != null) return;
-    if (_remote.link != RemoteLink.connected || !await _click()) {
-      if (!_snapshot.active) return;
+    final connected = _remote.link == RemoteLink.connected;
+    if (!connected || !await _click(closing: true)) {
+      if (connected) _closeFailures++;
+      if (!_live) return;
       _emit(_with(closeFailed: true));
       // Shots are missed until the camera takes the closing click.
       _scheduleNext();
       return;
     }
     _open = false;
-    if (!_snapshot.active) return;
+    _closeFailures = 0;
+    if (!_live) return;
     _emit(
       _with(
         phase: _snapshot.phase == RunPhase.paused
@@ -315,7 +355,7 @@ class IntervalRun {
   }
 
   void _linkChanged(RemoteLink link) {
-    if (link != RemoteLink.connected || !_open) return;
+    if (link != RemoteLink.connected || !_open || !_live) return;
     if (_closeTimer?.isActive ?? false) return;
     unawaited(_close());
   }
@@ -330,7 +370,9 @@ class IntervalRun {
   /// Picks up with as much time to the next shot as was left at the pause.
   void resume() {
     final pausedAt = _snapshot.pausedAt;
-    if (_snapshot.phase != RunPhase.paused || pausedAt == null) return;
+    if (!_live || _snapshot.phase != RunPhase.paused || pausedAt == null) {
+      return;
+    }
     final now = _clock.now();
     _origin = _origin.add(now.difference(pausedAt));
     final exposing = _closeTimer?.isActive ?? false;
@@ -348,32 +390,45 @@ class IntervalRun {
     if (!exposing) _scheduleNext();
   }
 
-  /// Ends the run, closing a bulb exposure or clip that is still running.
-  /// Whether one may still be running on the camera shows in the last
-  /// snapshot's [RunSnapshot.closeFailed].
-  Future<void> stop() async {
-    if (!_snapshot.active) return;
-    _finish(RunPhase.stopped);
-    // A click on its way may have just opened or closed one.
-    await _clicking;
-    if (!_open) return;
-    if (_remote.link == RemoteLink.connected && await _click()) {
-      _open = false;
-      return;
-    }
-    _emit(_with(closeFailed: true));
-  }
+  /// Ends the run, closing a bulb exposure or clip that is still running
+  /// before the stopped snapshot is emitted. Whether one may still be
+  /// running on the camera shows in that snapshot's
+  /// [RunSnapshot.closeFailed].
+  Future<void> stop() =>
+      _stopping ??= _snapshot.active ? _stop() : Future.value();
 
-  void _finish(RunPhase phase) {
+  Future<void> _stop() async {
     _shotTimer?.cancel();
     _wakeTimer?.cancel();
     _closeTimer?.cancel();
+    _retryTimer?.cancel();
+    // A click on its way may have just opened or closed one.
+    await _clicking;
+    var closeFailed = false;
+    if (_open) {
+      // Tried whatever the link says: a remote without its camera fails
+      // the click, which is all that is lost.
+      if (await _click(closing: true)) {
+        _open = false;
+      } else {
+        closeFailed = true;
+      }
+    }
+    _finish(RunPhase.stopped, closeFailed: closeFailed);
+  }
+
+  void _finish(RunPhase phase, {bool closeFailed = false}) {
+    _shotTimer?.cancel();
+    _wakeTimer?.cancel();
+    _closeTimer?.cancel();
+    _retryTimer?.cancel();
     _emit(
       _with(
         phase: phase,
         clearNext: true,
         clearExposure: true,
         clearPausedAt: true,
+        closeFailed: closeFailed,
       ),
     );
   }

@@ -386,6 +386,21 @@ class CanonBleRemote implements ShutterRemote {
       _click(CanonBleProtocol.shutterDown, CanonBleProtocol.shutterUp);
 
   @override
+  Future<void> openExposure() => shoot();
+
+  @override
+  Future<void> closeExposure() => shoot();
+
+  @override
+  bool get canBulb => true;
+
+  @override
+  bool get canShoot => true;
+
+  @override
+  bool get canRecord => true;
+
+  @override
   Future<void> toggleRecording() =>
       _click(CanonBleProtocol.movieDown, CanonBleProtocol.movieUp);
 

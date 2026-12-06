@@ -13,6 +13,7 @@ import '../settings/upload_settings_cubit.dart';
 import '../settings/upload_setup_screen.dart';
 import '../spacing.dart';
 import '../upload/upload_status_indicator.dart';
+import 'disconnect_guard.dart';
 import 'mode_cubit.dart';
 import 'operating_mode.dart';
 
@@ -90,7 +91,7 @@ class ModePickerScreen extends StatelessWidget {
           IconButton(
             tooltip: 'Disconnect',
             icon: const Icon(Icons.link_off),
-            onPressed: context.read<ConnectCubit>().disconnect,
+            onPressed: () => DisconnectGuard.disconnect(context),
           ),
           const SizedBox(width: Spacing.small),
         ],
