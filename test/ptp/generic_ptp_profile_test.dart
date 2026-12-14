@@ -140,4 +140,34 @@ void main() {
       FakeCamera.largeJpegHandle,
     ]);
   });
+
+  test('finds a rollover to a new folder without events', () async {
+    const folder = 0x12;
+    const shot = 0x40;
+    final c = await start(FakeCamera(deviceInfo: _sony()));
+    await c.newestFolderHandles();
+    camera
+      ..objects.addAll([
+        FakeObject(
+          handle: folder,
+          format: PtpObjectFormat.association,
+          filename: '101CANON',
+          parent: FakeCamera.dcimHandle,
+        ),
+        FakeObject(
+          handle: shot,
+          format: PtpObjectFormat.exifJpeg,
+          filename: 'IMG_0001.JPG',
+          parent: folder,
+        ),
+      ])
+      ..receivedOpcodes.clear();
+
+    expect(await c.newestFolderHandles(), [shot]);
+    expect(
+      camera.receivedOpcodes.where((op) => op == PtpOperation.getObjectInfo),
+      hasLength(1),
+      reason: 'only the new folder is read',
+    );
+  });
 }

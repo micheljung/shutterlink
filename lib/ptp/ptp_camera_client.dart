@@ -19,6 +19,25 @@ const ptpDownloadChunkSize = 1024 * 1024;
 const _dcimFolderName = 'DCIM';
 final _dcfFolderName = RegExp(r'^(\d{3})[0-9A-Z_]{5}$');
 
+/// When [PtpCameraClient.newestFolderHandles] forgets the folder infos it
+/// cached. Either way the folders are listed on every call, so a new folder
+/// and a card swap are found without events.
+enum FolderInfoCachePolicy {
+  /// Cleared on StorageChanged, on an error during the walk and when a root
+  /// or DCIM handle vanishes. The EOS R sends StorageChanged for every shot,
+  /// so the diff after a shot runs cold.
+  clearOnStorageChange,
+
+  /// Kept across StorageChanged; cleared on an error, a vanished root or
+  /// DCIM handle, or a new storage ID. The fallback if the cold diff is too
+  /// slow over Wi-Fi.
+  keepAcrossStorageChange,
+}
+
+/// The Wi-Fi cold diff is not measured yet. Switch to
+/// [FolderInfoCachePolicy.keepAcrossStorageChange] if it takes over ~0.5 s.
+const defaultFolderInfoCachePolicy = FolderInfoCachePolicy.clearOnStorageChange;
+
 typedef PtpBootstrap = ({
   PtpSession session,
   PtpDeviceInfo info,
@@ -31,14 +50,15 @@ class PtpCameraClient implements CameraClient {
     this._transport,
     this._session,
     this.ptpDeviceInfo,
-    this._profile,
-  ) : deviceInfo = CameraDeviceInfo(
-        manufacturer: ptpDeviceInfo.manufacturer,
-        model: ptpDeviceInfo.model,
-        deviceVersion: ptpDeviceInfo.deviceVersion,
-        serialNumber: ptpDeviceInfo.serialNumber,
-        operationsSupported: ptpDeviceInfo.operationsSupported,
-      ) {
+    this._profile, {
+    this.folderInfoCachePolicy = defaultFolderInfoCachePolicy,
+  }) : deviceInfo = CameraDeviceInfo(
+         manufacturer: ptpDeviceInfo.manufacturer,
+         model: ptpDeviceInfo.model,
+         deviceVersion: ptpDeviceInfo.deviceVersion,
+         serialNumber: ptpDeviceInfo.serialNumber,
+         operationsSupported: ptpDeviceInfo.operationsSupported,
+       ) {
     _profile.events.listen(_onProfileEvent);
     _transport.disconnected.then((_) => _closeEvents());
   }
@@ -51,6 +71,15 @@ class PtpCameraClient implements CameraClient {
 
   /// Handles are only valid within this PTP session, like this client.
   final _objectInfoCache = <int, PtpObjectInfo>{};
+
+  final FolderInfoCachePolicy folderInfoCachePolicy;
+
+  /// Root and DCIM entries by (storage, handle), for [newestFolderHandles].
+  final _folderInfoCache = <(int, int), ({int format, String name})>{};
+
+  /// The handles each (storage, parent) listing held on the last walk.
+  final _folderListings = <(int, int), Set<int>>{};
+  Set<int>? _walkedStorages;
 
   @override
   final CameraDeviceInfo deviceInfo;
@@ -70,6 +99,7 @@ class PtpCameraClient implements CameraClient {
     ProfileRegistry registry = defaultProfileRegistry,
     Duration responseTimeout = ptpDefaultResponseTimeout,
     ProfileOptions options = const ProfileOptions(),
+    FolderInfoCachePolicy folderInfoCachePolicy = defaultFolderInfoCachePolicy,
   }) async {
     final (:session, :info, :profile) = await bootstrap(
       transport,
@@ -77,7 +107,13 @@ class PtpCameraClient implements CameraClient {
       responseTimeout: responseTimeout,
       options: options,
     );
-    return PtpCameraClient(transport, session, info, profile);
+    return PtpCameraClient(
+      transport,
+      session,
+      info,
+      profile,
+      folderInfoCachePolicy: folderInfoCachePolicy,
+    );
   }
 
   /// Opens the session, reads DeviceInfo and attaches the matching profile.
@@ -136,6 +172,10 @@ class PtpCameraClient implements CameraClient {
       case ObjectRemoved(:final handle):
         _objectInfoCache.remove(handle);
       case StorageChanged():
+        if (folderInfoCachePolicy ==
+            FolderInfoCachePolicy.clearOnStorageChange) {
+          _clearFolderInfo();
+        }
         if (!_storageChanged.isClosed) _storageChanged.add(null);
     }
   }
@@ -154,11 +194,39 @@ class PtpCameraClient implements CameraClient {
     return photos;
   }
 
+  /// Walks the folders on every call; only the root and DCIM infos come from
+  /// a cache, see [FolderInfoCachePolicy].
   @override
   Future<List<int>> newestFolderHandles() async {
+    try {
+      return await _walkNewestFolders();
+    } catch (_) {
+      _clearFolderInfo();
+      rethrow;
+    }
+  }
+
+  /// Empties the folder-info cache, as StorageChanged does under the
+  /// default policy, so the next diff runs cold. For measurements.
+  void forgetFolderInfo() => _clearFolderInfo();
+
+  void _clearFolderInfo() {
+    _folderInfoCache.clear();
+    _folderListings.clear();
+  }
+
+  Future<List<int>> _walkNewestFolders() async {
     final storages = parseU32Array(
       (await _session.execute(PtpOperation.getStorageIds)).data,
     );
+    final walked = _walkedStorages;
+    if (folderInfoCachePolicy ==
+            FolderInfoCachePolicy.keepAcrossStorageChange &&
+        walked != null &&
+        !walked.containsAll(storages)) {
+      _clearFolderInfo();
+    }
+    _walkedStorages = storages.toSet();
     final handles = <int>[];
     for (final storage in storages) {
       final dcim = (await _folders(
@@ -187,23 +255,37 @@ class PtpCameraClient implements CameraClient {
     )).data,
   );
 
+  /// A handle missing from an earlier listing of [parent] means the card
+  /// changed, so every cached info may be stale.
   Future<List<({int handle, String name})>> _folders(
     int storage,
     int parent,
   ) async {
+    final listed = await _handlesIn(storage, parent);
+    final previous = _folderListings[(storage, parent)];
+    if (previous != null && !listed.toSet().containsAll(previous)) {
+      _clearFolderInfo();
+    }
+    _folderListings[(storage, parent)] = listed.toSet();
     final folders = <({int handle, String name})>[];
-    for (final handle in await _handlesIn(storage, parent)) {
-      final info = PtpObjectInfo.parse(
-        (await _session.execute(
-          PtpOperation.getObjectInfo,
-          params: [handle],
-        )).data,
-      );
-      if (info.objectFormat == PtpObjectFormat.association) {
-        folders.add((handle: handle, name: info.filename));
+    for (final handle in listed) {
+      final info = _folderInfoCache[(storage, handle)] ??=
+          await _fetchFolderInfo(handle);
+      if (info.format == PtpObjectFormat.association) {
+        folders.add((handle: handle, name: info.name));
       }
     }
     return folders;
+  }
+
+  Future<({int format, String name})> _fetchFolderInfo(int handle) async {
+    final info = PtpObjectInfo.parse(
+      (await _session.execute(
+        PtpOperation.getObjectInfo,
+        params: [handle],
+      )).data,
+    );
+    return (format: info.objectFormat, name: info.filename);
   }
 
   Future<void> _collect(

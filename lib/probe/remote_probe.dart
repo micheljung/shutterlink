@@ -208,6 +208,7 @@ class RemoteProbe {
           );
         }
       }
+      _client.forgetFolderInfo();
       final cold = timeline.coldDiff = await _diff();
       final fresh = {
         ?timeline.addedHandle,
