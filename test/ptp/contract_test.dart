@@ -174,7 +174,11 @@ void main() {
       profile.events.add(const StorageChanged());
       await changed;
 
-      expect(await infosFor(client.newestFolderHandles), 0);
+      expect(
+        await infosFor(client.newestFolderHandles),
+        1,
+        reason: 'only the newest folder is read again',
+      );
     });
 
     test('the fallback clears the cache for a new storage', () async {
@@ -185,7 +189,47 @@ void main() {
       device.storageIds = [fakeStorageId, otherStorage];
 
       expect(await infosFor(client.newestFolderHandles), coldInfos);
-      expect(await infosFor(client.newestFolderHandles), 0);
+      expect(await infosFor(client.newestFolderHandles), 1);
+    });
+
+    test('the fallback finds a swapped card that reuses handles', () async {
+      final client = await open(
+        policy: FolderInfoCachePolicy.keepAcrossStorageChange,
+      );
+      FakeObject rename(FakeObject o, String name) => FakeObject(
+        handle: o.handle,
+        format: o.format,
+        filename: name,
+        parent: o.parent,
+      );
+      final old = device.objects.firstWhere(
+        (o) => o.handle == FakePtpDevice.folderHandle,
+      );
+      device.objects
+        ..remove(old)
+        ..add(rename(old, '105CANON'));
+      await client.newestFolderHandles();
+
+      // The new card has the same DCIM and folder handles, other names.
+      device.objects
+        ..removeWhere((o) => o.parent == FakePtpDevice.folderHandle)
+        ..removeWhere((o) => o.handle == FakePtpDevice.folderHandle)
+        ..addAll([
+          rename(old, '100CANON'),
+          folder(newFolderHandle, '101CANON'),
+          shot(newShotHandle, newFolderHandle),
+        ]);
+
+      expect(await client.newestFolderHandles(), [newShotHandle]);
+    });
+
+    test('a walk that began before a clear stores nothing', () async {
+      final client = await open();
+      final walk = client.newestFolderHandles();
+      client.forgetFolderInfo();
+      await walk;
+
+      expect(await infosFor(client.newestFolderHandles), coldInfos);
     });
 
     for (final policy in FolderInfoCachePolicy.values) {
