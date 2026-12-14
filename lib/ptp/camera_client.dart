@@ -173,7 +173,8 @@ abstract interface class CameraClient {
   Future<DateTime?> cameraTime();
 
   /// An [urgent] read jumps the queue of background reads, such as the
-  /// gallery's, and cannot be cancelled.
+  /// gallery's, and cannot be cancelled: passing a [cancelToken] with it
+  /// throws an [ArgumentError].
   Future<Uint8List?> thumbnail(
     int handle, {
     CancelToken? cancelToken,

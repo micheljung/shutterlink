@@ -82,6 +82,7 @@ class GenericRemoteControl implements RemoteControl {
       canSet: canSet,
       pollInterval: pollInterval,
     );
+    unawaited(session.disconnected.then((_) => remote.dispose()));
     await remote._refresh();
     return remote;
   }
@@ -96,6 +97,7 @@ class GenericRemoteControl implements RemoteControl {
   final Duration pollInterval;
   final _settingChanges = StreamController<RemoteSettingState>.broadcast();
   Timer? _poller;
+  bool _disposed = false;
   bool _pollInFlight = false;
 
   @override
@@ -207,7 +209,9 @@ class GenericRemoteControl implements RemoteControl {
   /// property changes here.
   @override
   Future<void> open() async {
-    _poller ??= Timer.periodic(pollInterval, (_) => _poll());
+    if (!_disposed) {
+      _poller ??= Timer.periodic(pollInterval, (_) => _poll());
+    }
   }
 
   @override
@@ -217,7 +221,9 @@ class GenericRemoteControl implements RemoteControl {
   }
 
   /// Stops polling and ends [settingChanges] once the session is over.
+  /// Safe to call more than once.
   Future<void> dispose() async {
+    _disposed = true;
     await close();
     unawaited(_settingChanges.close());
   }

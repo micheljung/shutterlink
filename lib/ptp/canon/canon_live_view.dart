@@ -18,8 +18,11 @@ const _u32Size = 4;
 const _recordHeaderSize = 2 * _u32Size;
 const _propertyPayloadSize = 3 * _u32Size;
 const _backoffGrowth = 2;
-const _busyAttempts = 3;
-const _busyRetryDelay = Duration(milliseconds: 100);
+
+/// How often, and how far apart, turning live view on is tried while the
+/// camera is busy.
+const canonLiveViewBusyAttempts = 3;
+const canonLiveViewBusyRetryDelay = Duration(milliseconds: 100);
 
 /// The JPEG payloads in a GetViewFinderData response. Its records are
 /// `u32 length, u32 type, payload`; a malformed record ends the list.
@@ -263,13 +266,13 @@ class CanonLiveViewLoop {
       if (result.code == PtpResponseCode.ok) {
         return;
       }
-      if (!retry || attempt >= _busyAttempts) {
+      if (!retry || attempt >= canonLiveViewBusyAttempts) {
         throw PtpResponseException(
           CanonEosOperation.setDevicePropValueEx,
           result.code,
         );
       }
-      await Future<void>.delayed(_busyRetryDelay);
+      await Future<void>.delayed(canonLiveViewBusyRetryDelay);
     }
   }
 }
