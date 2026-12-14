@@ -280,6 +280,13 @@ void main() {
     expect(await addedDone, isTrue);
   });
 
+  test('an urgent thumbnail cannot take a cancel token', () async {
+    await expectLater(
+      client.thumbnail(1, urgent: true, cancelToken: CancelToken()),
+      throwsArgumentError,
+    );
+  });
+
   test('a photo that is no image has no thumbnail', () async {
     expect(await client.thumbnail(1), isNull);
   });

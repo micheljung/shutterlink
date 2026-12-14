@@ -109,6 +109,13 @@ class DemoCameraClient implements CameraClient {
     CancelToken? cancelToken,
     bool urgent = false,
   }) async {
+    if (urgent && cancelToken != null) {
+      throw ArgumentError.value(
+        cancelToken,
+        'cancelToken',
+        'An urgent thumbnail cannot be cancelled',
+      );
+    }
     bool cancelled() => cancelToken?.isCancelled ?? false;
     final photo = _photos[handle];
     if (photo == null || cancelled()) return null;
