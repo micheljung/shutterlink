@@ -371,6 +371,16 @@ class FakePtpDevice {
   /// InitiateCapture answers DeviceBusy this many times before accepting.
   int initiateCaptureBusyResponses = 0;
 
+  /// GetDevicePropDesc answers, by property. The current value comes from
+  /// [devicePropertyValues] when it holds one.
+  final devicePropertyDescs = <int, PtpDevicePropDesc>{};
+
+  /// Raw GetDevicePropDesc answers that win over [devicePropertyDescs].
+  final rawDevicePropertyDescs = <int, Uint8List>{};
+
+  /// SetDevicePropValue answers DeviceBusy this many times first.
+  int setDevicePropValueBusyResponses = 0;
+
   /// Answers every shutter operation with this code instead of OK.
   int? shutterFailureCode;
 
@@ -546,9 +556,27 @@ class FakePtpDevice {
           return FakePtpReply(devicePropValueCode);
         }
         return FakePtpReply(PtpResponseCode.ok, data: value);
+      case PtpOperation.getDevicePropDesc
+          when rawDevicePropertyDescs[p[0]] != null:
+        return FakePtpReply(
+          PtpResponseCode.ok,
+          data: rawDevicePropertyDescs[p[0]],
+        );
+      case PtpOperation.getDevicePropDesc:
+        final desc = devicePropertyDescs[p[0]];
+        return desc == null
+            ? const FakePtpReply(PtpResponseCode.devicePropNotSupported)
+            : FakePtpReply(PtpResponseCode.ok, data: _describe(desc));
       case PtpOperation.setDevicePropValue:
         if (dataOut == null) {
           return const FakePtpReply(PtpResponseCode.generalError);
+        }
+        if (setDevicePropValueBusyResponses > 0) {
+          setDevicePropValueBusyResponses--;
+          return const FakePtpReply(PtpResponseCode.deviceBusy);
+        }
+        if (devicePropertyDescs[p[0]]?.writable == false) {
+          return const FakePtpReply(PtpResponseCode.accessDenied);
         }
         devicePropertyValues[p[0]] = dataOut;
         return const FakePtpReply(PtpResponseCode.ok);
@@ -676,6 +704,22 @@ class FakePtpDevice {
       );
     }
     return newFolderHandle;
+  }
+
+  Uint8List _describe(PtpDevicePropDesc desc) {
+    final raw = devicePropertyValues[desc.property];
+    return PtpDevicePropDesc(
+      property: desc.property,
+      dataType: desc.dataType,
+      writable: desc.writable,
+      factoryDefault: desc.factoryDefault,
+      current: raw == null
+          ? desc.current
+          : PtpDataReader(raw).value(desc.dataType),
+      form: desc.form,
+      range: desc.range,
+      values: desc.values,
+    ).encode();
   }
 
   FakePtpReply _setCanonProperty(Uint8List? dataOut) {

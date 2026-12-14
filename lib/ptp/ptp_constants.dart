@@ -7,6 +7,7 @@ abstract final class PtpOperation {
   static const getObjectInfo = 0x1008;
   static const getThumb = 0x100A;
   static const deleteObject = 0x100B;
+  static const getDevicePropDesc = 0x1014;
   static const getDevicePropValue = 0x1015;
   static const setDevicePropValue = 0x1016;
   static const getPartialObject = 0x101B;
@@ -14,7 +15,26 @@ abstract final class PtpOperation {
 }
 
 abstract final class PtpDeviceProperty {
+  static const whiteBalance = 0x5005;
+  static const fNumber = 0x5007;
+  static const focusMode = 0x500A;
+  static const exposureTime = 0x500D;
+  static const exposureIndex = 0x500F;
+  static const exposureBiasCompensation = 0x5010;
   static const dateTime = 0x5011;
+  static const stillCaptureMode = 0x5013;
+}
+
+/// DevicePropDesc data types that hold a single integer.
+abstract final class PtpDataType {
+  static const int8 = 0x0001;
+  static const uint8 = 0x0002;
+  static const int16 = 0x0003;
+  static const uint16 = 0x0004;
+  static const int32 = 0x0005;
+  static const uint32 = 0x0006;
+  static const int64 = 0x0007;
+  static const uint64 = 0x0008;
 }
 
 abstract final class PtpResponseCode {

@@ -1,10 +1,14 @@
 import 'dart:typed_data';
 
+import 'ptp_constants.dart';
+
 const _u8 = 1;
 const _u16 = 2;
 const _u32 = 4;
 const _u64 = 8;
 const _maxPtpStringChars = 255;
+const _bitsPerByte = 8;
+const _byteMask = 0xFF;
 
 class PtpDataReader {
   PtpDataReader(this._bytes) : _data = ByteData.sublistView(_bytes);
@@ -62,6 +66,19 @@ class PtpDataReader {
     return value;
   }
 
+  /// An integer of a [PtpDataType]; throws a [FormatException] for any
+  /// other type.
+  int value(int dataType) => switch (dataType) {
+    PtpDataType.int8 => u8().toSigned(_u8 * _bitsPerByte),
+    PtpDataType.uint8 => u8(),
+    PtpDataType.int16 => u16().toSigned(_u16 * _bitsPerByte),
+    PtpDataType.uint16 => u16(),
+    PtpDataType.int32 => u32().toSigned(_u32 * _bitsPerByte),
+    PtpDataType.uint32 => u32(),
+    PtpDataType.int64 || PtpDataType.uint64 => u64(),
+    _ => throw FormatException('Unsupported PTP data type $dataType'),
+  };
+
   List<int> u16Array() => List.generate(u32(), (_) => u16());
 
   List<int> u32Array() => List.generate(u32(), (_) => u32());
@@ -103,6 +120,16 @@ class PtpDataWriter {
   }
 
   void bytes(Uint8List value) => _builder.add(value);
+
+  /// An integer of a [PtpDataType]; throws an [ArgumentError] for any other
+  /// type.
+  void value(int dataType, int value) => switch (dataType) {
+    PtpDataType.int8 || PtpDataType.uint8 => u8(value & _byteMask),
+    PtpDataType.int16 || PtpDataType.uint16 => u16(value),
+    PtpDataType.int32 || PtpDataType.uint32 => u32(value),
+    PtpDataType.int64 || PtpDataType.uint64 => u64(value),
+    _ => throw ArgumentError.value(dataType, 'dataType', 'not an integer'),
+  };
 
   void u16Array(List<int> values) {
     u32(values.length);
@@ -202,6 +229,106 @@ class PtpDeviceInfo {
       ..string(model)
       ..string(deviceVersion)
       ..string(serialNumber);
+    return w.toBytes();
+  }
+}
+
+enum PtpPropForm { none, range, enumeration }
+
+/// A DevicePropDesc dataset (0x1014) of an integer property.
+class PtpDevicePropDesc {
+  const PtpDevicePropDesc({
+    required this.property,
+    required this.dataType,
+    required this.writable,
+    required this.factoryDefault,
+    required this.current,
+    this.form = PtpPropForm.none,
+    this.range,
+    this.values = const [],
+  });
+
+  /// Throws a [FormatException] for a non-integer property.
+  factory PtpDevicePropDesc.parse(Uint8List bytes) {
+    final r = PtpDataReader(bytes);
+    final property = r.u16();
+    final dataType = r.u16();
+    final writable = r.u8() != _getOnly;
+    final factoryDefault = r.value(dataType);
+    final current = r.value(dataType);
+    final form = r.remaining > 0 ? r.u8() : _formNone;
+    return switch (form) {
+      _formRange => PtpDevicePropDesc(
+        property: property,
+        dataType: dataType,
+        writable: writable,
+        factoryDefault: factoryDefault,
+        current: current,
+        form: PtpPropForm.range,
+        range: (
+          min: r.value(dataType),
+          max: r.value(dataType),
+          step: r.value(dataType),
+        ),
+      ),
+      _formEnumeration => PtpDevicePropDesc(
+        property: property,
+        dataType: dataType,
+        writable: writable,
+        factoryDefault: factoryDefault,
+        current: current,
+        form: PtpPropForm.enumeration,
+        values: List.generate(r.u16(), (_) => r.value(dataType)),
+      ),
+      _ => PtpDevicePropDesc(
+        property: property,
+        dataType: dataType,
+        writable: writable,
+        factoryDefault: factoryDefault,
+        current: current,
+      ),
+    };
+  }
+
+  static const _getOnly = 0;
+  static const _formNone = 0;
+  static const _formRange = 1;
+  static const _formEnumeration = 2;
+
+  final int property;
+  final int dataType;
+  final bool writable;
+  final int factoryDefault;
+  final int current;
+  final PtpPropForm form;
+  final ({int min, int max, int step})? range;
+  final List<int> values;
+
+  Uint8List encode() {
+    final w = PtpDataWriter()
+      ..u16(property)
+      ..u16(dataType)
+      ..u8(writable ? 1 : _getOnly)
+      ..value(dataType, factoryDefault)
+      ..value(dataType, current);
+    final range = this.range;
+    switch (form) {
+      case PtpPropForm.none:
+        w.u8(_formNone);
+      case PtpPropForm.range:
+        w
+          ..u8(_formRange)
+          ..value(dataType, range!.min)
+          ..value(dataType, range.max)
+          ..value(dataType, range.step);
+      case PtpPropForm.enumeration:
+        w
+          ..u8(_formEnumeration)
+          ..u16(values.length);
+        for (final value in values) {
+          w.value(dataType, value);
+        }
+    }
     return w.toBytes();
   }
 }
