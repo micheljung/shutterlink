@@ -714,10 +714,11 @@ void main() {
       expect(text, isNot(contains('no capture')));
       expect(camera.device.busyRefusals, 0);
       expect(text, contains('Diff cold: 7 transactions in '));
-      expect(text, contains('warm: 7 transactions'));
+      expect(text, contains('warm: 4 transactions'));
       final table = text.substring(text.indexOf('Shot  Release'));
       expect(table.split('\n').where((l) => l.isNotEmpty), hasLength(4));
       expect(table, contains('7 tx'));
+      expect(table, contains('4 tx'));
       final releases = camera.device.vendorCalls;
       expect(releases.map((c) => c.opcode), [
         for (var shot = 0; shot < 3; shot++) ...[

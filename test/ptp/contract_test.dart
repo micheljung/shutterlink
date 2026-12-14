@@ -79,4 +79,180 @@ void main() {
     expect(await added, FakeCamera.jpegHandle);
     await changed;
   });
+
+  group('folder info cache', () {
+    const otherStorage = 0x00030001;
+    const newFolderHandle = 0x12;
+    const newShotHandle = 0x40;
+    late FakePtpDevice device;
+    late FakeProfile profile;
+
+    Future<PtpCameraClient> open({
+      FolderInfoCachePolicy policy = defaultFolderInfoCachePolicy,
+    }) async {
+      device = FakePtpDevice(deviceInfo: _fakeInfo);
+      profile = FakeProfile();
+      final client = await PtpCameraClient.open(
+        await UsbBulkTransport.open(FakeUsbPipe(device)),
+        registry: ProfileRegistry([profile]),
+        responseTimeout: testResponseTimeout,
+        folderInfoCachePolicy: policy,
+      );
+      addTearDown(client.close);
+      return client;
+    }
+
+    /// The GetObjectInfo calls [diff] makes.
+    Future<int> infosFor(Future<Object?> Function() diff) async {
+      device.receivedOpcodes.clear();
+      await diff();
+      return device.receivedOpcodes
+          .where((op) => op == PtpOperation.getObjectInfo)
+          .length;
+    }
+
+    // Root holds DCIM and ROOT.JPG, DCIM holds 100CANON.
+    const coldInfos = 3;
+
+    FakeObject folder(int handle, String name, {int? storageId}) => FakeObject(
+      handle: handle,
+      format: PtpObjectFormat.association,
+      filename: name,
+      parent: FakePtpDevice.dcimHandle,
+      storageId: storageId ?? fakeStorageId,
+    );
+
+    FakeObject shot(int handle, int parent, {int? storageId}) => FakeObject(
+      handle: handle,
+      format: PtpObjectFormat.exifJpeg,
+      filename: 'IMG_${handle.toRadixString(16)}.JPG',
+      parent: parent,
+      storageId: storageId ?? fakeStorageId,
+    );
+
+    test('a warm diff reads no info of a known folder', () async {
+      final client = await open();
+      final cold = await client.newestFolderHandles();
+
+      expect(await infosFor(client.newestFolderHandles), 0);
+      expect(
+        device.receivedOpcodes.where((op) => op != PtpOperation.getObjectInfo),
+        hasLength(4),
+        reason: 'GetStorageIds and three GetObjectHandles',
+      );
+      expect(await client.newestFolderHandles(), cold);
+    });
+
+    test('a new folder is fetched once and becomes the newest', () async {
+      final client = await open();
+      await client.newestFolderHandles();
+      device.objects.addAll([
+        folder(newFolderHandle, '101CANON'),
+        shot(newShotHandle, newFolderHandle),
+      ]);
+
+      expect(await infosFor(client.newestFolderHandles), 1);
+      expect(await client.newestFolderHandles(), [newShotHandle]);
+    });
+
+    test('a storage change clears the cache', () async {
+      final client = await open();
+      await client.newestFolderHandles();
+      final changed = client.storageChanged.first;
+      profile.events.add(const StorageChanged());
+      await changed;
+
+      expect(await infosFor(client.newestFolderHandles), coldInfos);
+    });
+
+    test('the fallback keeps the cache across a storage change', () async {
+      final client = await open(
+        policy: FolderInfoCachePolicy.keepAcrossStorageChange,
+      );
+      await client.newestFolderHandles();
+      final changed = client.storageChanged.first;
+      profile.events.add(const StorageChanged());
+      await changed;
+
+      expect(await infosFor(client.newestFolderHandles), 0);
+    });
+
+    test('the fallback clears the cache for a new storage', () async {
+      final client = await open(
+        policy: FolderInfoCachePolicy.keepAcrossStorageChange,
+      );
+      await client.newestFolderHandles();
+      device.storageIds = [fakeStorageId, otherStorage];
+
+      expect(await infosFor(client.newestFolderHandles), coldInfos);
+      expect(await infosFor(client.newestFolderHandles), 0);
+    });
+
+    for (final policy in FolderInfoCachePolicy.values) {
+      group(policy.name, () {
+        test('an error clears the cache and the next diff works', () async {
+          final client = await open(policy: policy);
+          final handles = await client.newestFolderHandles();
+          device.responseOverrides[PtpOperation.getObjectHandles] =
+              PtpResponseCode.invalidObjectHandle;
+
+          await expectLater(
+            client.newestFolderHandles(),
+            throwsA(isA<PtpResponseException>()),
+          );
+          device.responseOverrides.clear();
+          expect(await infosFor(client.newestFolderHandles), coldInfos);
+          expect(await client.newestFolderHandles(), handles);
+        });
+
+        test('a vanished root handle clears the cache', () async {
+          final client = await open(policy: policy);
+          await client.newestFolderHandles();
+          device.objects.removeWhere(
+            (o) => o.handle == FakePtpDevice.rootJpegHandle,
+          );
+
+          expect(await infosFor(client.newestFolderHandles), 2);
+        });
+
+        test(
+          'a swapped card with new handles is read within one diff',
+          () async {
+            final client = await open(policy: policy);
+            await client.newestFolderHandles();
+            device.objects
+              ..removeWhere((o) => o.handle == FakePtpDevice.folderHandle)
+              ..addAll([
+                folder(newFolderHandle, '100CANON'),
+                shot(newShotHandle, newFolderHandle),
+              ]);
+
+            expect(await client.newestFolderHandles(), [newShotHandle]);
+          },
+        );
+      });
+    }
+
+    test('one handle on two storages does not collide', () async {
+      final client = await open();
+      await client.newestFolderHandles();
+      // The card in the first slot is gone; the second reuses the DCIM
+      // handle for a folder that is not DCIM but holds a DCF-named one.
+      device
+        ..storageIds = [otherStorage]
+        ..objects.clear()
+        ..objects.addAll([
+          FakeObject(
+            handle: FakePtpDevice.dcimHandle,
+            format: PtpObjectFormat.association,
+            filename: 'MISC',
+            storageId: otherStorage,
+          ),
+          folder(newFolderHandle, '100CANON', storageId: otherStorage),
+          shot(newShotHandle, newFolderHandle, storageId: otherStorage),
+        ]);
+
+      expect(await client.newestFolderHandles(), isEmpty);
+    });
+  });
 }

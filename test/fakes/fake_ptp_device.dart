@@ -11,6 +11,7 @@ import 'package:shutterlink/ptp/nikon/nikon_constants.dart';
 import 'package:shutterlink/ptp/ptp_constants.dart';
 
 const fakeStorageId = 0x00020001;
+const _allStorages = 0xFFFFFFFF;
 const _canonVendorExtensionId = 0x0B;
 const _recordTypeAt = 0x04;
 const _recordHandleAt = 0x08;
@@ -335,6 +336,9 @@ class FakePtpDevice {
   ];
 
   final List<FakeObject> objects;
+
+  /// What GetStorageIds answers; objects list only under their storage.
+  List<int> storageIds = [fakeStorageId];
   final Map<int, Uint8List> devicePropertyValues;
   final int devicePropValueCode;
   int? deleteDeniedCode;
@@ -438,19 +442,19 @@ class FakePtpDevice {
       case PtpOperation.getDeviceInfo:
         return FakePtpReply(PtpResponseCode.ok, data: deviceInfo.encode());
       case PtpOperation.getStorageIds:
-        return FakePtpReply(
-          PtpResponseCode.ok,
-          data: _u32Array([fakeStorageId]),
-        );
+        return FakePtpReply(PtpResponseCode.ok, data: _u32Array(storageIds));
       case PtpOperation.getObjectHandles:
+        final storage = p[0];
         final parent = p[2];
         final handles = objects
             .where(
-              (o) => switch (parent) {
-                PtpHandle.root => o.parent == 0,
-                0 => true,
-                _ => o.parent == parent,
-              },
+              (o) =>
+                  (storage == _allStorages || o.storageId == storage) &&
+                  switch (parent) {
+                    PtpHandle.root => o.parent == 0,
+                    0 => true,
+                    _ => o.parent == parent,
+                  },
             )
             .map((o) => o.handle)
             .toList();
