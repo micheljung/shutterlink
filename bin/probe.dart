@@ -579,7 +579,10 @@ void _logRecords(StringSink out, String stamp, Uint8List data) {
       CanonObjectRemoved(:final handle) =>
         '>>> ObjectRemoved handle ${hex(handle)} >>> ',
       CanonStorageChanged() => '>>> StorageChanged >>> ',
-      CanonPropertyChanged() || CanonAllowedValues() || null => '',
+      CanonPropertyChanged() ||
+      CanonAllowedValues() ||
+      CanonCameraStatusChanged() ||
+      null => '',
     };
     out
       ..writeln(

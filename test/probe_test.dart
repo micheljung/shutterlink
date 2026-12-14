@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shutterlink/probe/libusb_pipe.dart';
 import 'package:shutterlink/probe/probe_args.dart';
 import 'package:shutterlink/probe/probe_measurements.dart';
+import 'package:shutterlink/ptp/canon/canon_live_view.dart';
 import 'package:shutterlink/ptp/canon/canon_live_view_stats.dart';
 import 'package:shutterlink/ptpip/ptpip.dart';
 import 'package:shutterlink/usb/usb_pipe.dart';

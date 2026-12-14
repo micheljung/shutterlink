@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shutterlink/ptp/canon/canon_eos_profile.dart';
+import 'package:shutterlink/ptp/remote_control.dart';
 import 'package:shutterlink/ptpip/ptpip.dart';
 
 import '../ptpip/fake_camera.dart';
@@ -191,5 +192,26 @@ void main() {
     expect(profile.matches(info(0, 'Canon Inc.')), isTrue);
     expect(profile.matches(info(0x0A, 'Nikon')), isFalse);
     expect(profile.usbVendorIds, {0x04A9});
+  });
+
+  test('the remote control is seeded from the attach dump', () async {
+    final c = await start(
+      FakeCamera(
+        supportedOperations: const [
+          ...FakeCamera.defaultOperations,
+          CanonEosOperation.setDevicePropValueEx,
+        ],
+        initialDump: canonSettingsDump(
+          values: {_isoProperty: _isoValues.first},
+          allowed: {_isoProperty: _isoValues},
+        ),
+      ),
+    );
+    final iso = c.remoteControl!.current(RemoteSetting.iso)!;
+
+    expect(iso.value.label, '100');
+    expect(iso.allowed.map((v) => v.raw), _isoValues);
+    expect(iso.locked, isFalse);
+    expect(c.remoteControl!.liveView, isNull);
   });
 }

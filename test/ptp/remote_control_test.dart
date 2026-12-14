@@ -56,14 +56,18 @@ void main() {
   });
 
   test('normalized geometry compares by value', () {
+    double half() => 0.5;
+
+    expect(NormalizedPoint(half(), 0.75), NormalizedPoint(half(), 0.75));
+    expect(NormalizedPoint(half(), 0.75), isNot(NormalizedPoint(0.75, half())));
+    expect(NormalizedPoint.center, NormalizedPoint(half(), half()));
     expect(
-      const NormalizedPoint(0.25, 0.75),
-      const NormalizedPoint(0.25, 0.75),
+      NormalizedRect(0.1, 0.2, 0.3, half()),
+      NormalizedRect(0.1, 0.2, 0.3, half()),
     );
-    expect(NormalizedPoint.center, const NormalizedPoint(0.5, 0.5));
     expect(
-      const NormalizedRect(0.1, 0.2, 0.3, 0.4),
-      const NormalizedRect(0.1, 0.2, 0.3, 0.4),
+      NormalizedRect(0.1, 0.2, 0.3, half()),
+      isNot(NormalizedRect(0.2, 0.1, 0.3, half())),
     );
     expect(() => NormalizedPoint(1.5, 0), throwsA(isA<AssertionError>()));
     expect(

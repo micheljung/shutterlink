@@ -16,6 +16,8 @@ const _nameOffset = 0x28;
 const _parentOffset64 = 0x24;
 const _nameOffset64 = 0x2C;
 const _handleRecordMinSize = _handleOffset + _u32Size;
+const _statusOffset = 0x08;
+const _statusRecordMinSize = _statusOffset + _u32Size;
 const _propertyOffset = 0x08;
 const _propertyValueOffset = 0x0C;
 const _allowedDataTypeOffset = 0x0C;
@@ -70,6 +72,17 @@ class CanonStorageChanged extends CanonEvent {
 
   @override
   List<Object?> get props => [];
+}
+
+/// The camera started (1) or finished (0) a capture, see
+/// [CanonCameraStatus].
+class CanonCameraStatusChanged extends CanonEvent {
+  const CanonCameraStatusChanged(this.status);
+
+  final int status;
+
+  @override
+  List<Object?> get props => [status];
 }
 
 /// A property's new value, as the raw bytes the camera sent.
@@ -174,6 +187,8 @@ CanonEvent? parseCanonEvent(CanonEventRecord record) {
       return CanonObjectRemoved(u32(_handleOffset));
     case CanonEosEvent.storageInfoChanged:
       return const CanonStorageChanged();
+    case CanonEosEvent.cameraStatusChanged when length >= _statusRecordMinSize:
+      return CanonCameraStatusChanged(u32(_statusOffset));
     case CanonEosEvent.propValueChanged when length >= _propertyValueOffset:
       return CanonPropertyChanged(
         u32(_propertyOffset),

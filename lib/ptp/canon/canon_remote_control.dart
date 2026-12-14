@@ -1,0 +1,497 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import '../camera_client.dart';
+import '../ptp_constants.dart';
+import '../ptp_session.dart';
+import '../remote_control.dart';
+import 'canon_constants.dart';
+import 'canon_eos_profile.dart';
+import 'canon_events.dart';
+import 'canon_live_view.dart';
+import 'canon_property_values.dart';
+
+const _canonSettings = {
+  RemoteSetting.shutterSpeed: CanonEosProperty.shutterSpeed,
+  RemoteSetting.aperture: CanonEosProperty.aperture,
+  RemoteSetting.iso: CanonEosProperty.iso,
+  RemoteSetting.exposureCompensation: CanonEosProperty.exposureCompensation,
+  RemoteSetting.whiteBalance: CanonEosProperty.whiteBalance,
+  RemoteSetting.driveMode: CanonEosProperty.driveMode,
+  RemoteSetting.afMode: CanonEosProperty.afMode,
+};
+
+/// Zoom (0x9158) levels: off, 5x and 10x.
+const canonZoomLevels = [1, 5, 10];
+
+/// Remote shooting on a Canon EOS, fed by the profile's GetEvent poller.
+class CanonRemoteControl implements RemoteControl {
+  CanonRemoteControl._(
+    this._session,
+    Set<int> supported,
+    this._quirks, {
+    required this._setPollInterval,
+    required this._idlePollInterval,
+  }) : _canSet = supported.contains(CanonEosOperation.setDevicePropValueEx),
+       canTrigger = _canRelease(supported),
+       canTouchAf =
+           supported.contains(CanonEosOperation.doAf) &&
+           (supported.contains(CanonEosOperation.setLiveAfFrame) ||
+               supported.contains(CanonEosOperation.zoomPosition)),
+       _canSetAfFrame = supported.contains(CanonEosOperation.setLiveAfFrame),
+       zoomLevels = supported.contains(CanonEosOperation.zoom)
+           ? canonZoomLevels
+           : const [],
+       liveView =
+           supported.contains(CanonEosOperation.getViewFinderData) &&
+               supported.contains(CanonEosOperation.setDevicePropValueEx)
+           ? CanonLiveView(_session, output: _quirks.liveViewOutput)
+           : null;
+
+  static const minRemotePollInterval = Duration(milliseconds: 250);
+  static const maxRemotePollInterval = Duration(milliseconds: 500);
+
+  /// Null unless the camera reports events and can be released or set.
+  /// [setPollInterval] changes the profile's GetEvent interval; the remote
+  /// returns it to [idlePollInterval] on [close].
+  static CanonRemoteControl? from(
+    PtpSession session,
+    Set<int> supported,
+    CanonEosQuirks quirks, {
+    required void Function(Duration interval) setPollInterval,
+    required Duration idlePollInterval,
+  }) {
+    assert(
+      quirks.remotePollInterval >= minRemotePollInterval &&
+          quirks.remotePollInterval <= maxRemotePollInterval,
+      'The remote poll interval must be within 250-500 ms',
+    );
+    final offersAny =
+        _canRelease(supported) ||
+        supported.contains(CanonEosOperation.setDevicePropValueEx);
+    if (!supported.contains(CanonEosOperation.getEvent) || !offersAny) {
+      return null;
+    }
+    return CanonRemoteControl._(
+      session,
+      supported,
+      quirks,
+      setPollInterval: setPollInterval,
+      idlePollInterval: idlePollInterval,
+    );
+  }
+
+  static bool _canRelease(Set<int> supported) =>
+      supported.contains(CanonEosOperation.remoteReleaseOn) &&
+      supported.contains(CanonEosOperation.remoteReleaseOff);
+
+  final PtpSession _session;
+  final CanonEosQuirks _quirks;
+  final void Function(Duration interval) _setPollInterval;
+  final Duration _idlePollInterval;
+  final bool _canSet;
+  final bool _canSetAfFrame;
+
+  @override
+  final CanonLiveView? liveView;
+
+  @override
+  final bool canTrigger;
+
+  @override
+  final bool canTouchAf;
+
+  @override
+  final List<int> zoomLevels;
+
+  final _values = <int, int>{};
+  final _allowed = <int, List<int>>{};
+  final _settingChanges = StreamController<RemoteSettingState>.broadcast();
+  final _captureStarted = StreamController<void>.broadcast();
+  final _events = StreamController<CanonEvent>.broadcast(sync: true);
+  bool _open = false;
+  bool _triggering = false;
+
+  /// Takes the events of one GetEvent batch, the attach dump included.
+  void noteEvents(List<CanonEvent> events) {
+    final before = {
+      for (final setting in RemoteSetting.values) setting: current(setting),
+    };
+    for (final event in events) {
+      switch (event) {
+        case CanonPropertyChanged(:final property, u32: final value?):
+          _values[property] = value;
+        case CanonAllowedValues(:final property, :final values):
+          _allowed[property] = values;
+        case CanonCameraStatusChanged(status: CanonCameraStatus.capturing):
+          _captureStarted.add(null);
+        default:
+          break;
+      }
+      _events.add(event);
+    }
+    for (final setting in RemoteSetting.values) {
+      final now = current(setting);
+      if (now != null && now != before[setting]) {
+        _settingChanges.add(now);
+      }
+    }
+  }
+
+  @override
+  List<RemoteSetting> get settings => [
+    for (final MapEntry(key: setting, value: property)
+        in _canonSettings.entries)
+      if (_values.containsKey(property)) setting,
+  ];
+
+  @override
+  RemoteSettingState? current(RemoteSetting setting) {
+    final property = _canonSettings[setting]!;
+    final value = _values[property];
+    if (value == null) {
+      return null;
+    }
+    final allowed = _allowed[property] ?? const [];
+    RemoteSettingValue labelled(int raw) =>
+        RemoteSettingValue(raw, canonValueLabel(property, raw));
+    return RemoteSettingState(
+      setting: setting,
+      value: labelled(value),
+      allowed: allowed.map(labelled).toList(),
+      locked:
+          !_canSet ||
+          allowed.length <= 1 ||
+          canonLockedByMode(property, _values[CanonEosProperty.aeMode]),
+    );
+  }
+
+  @override
+  Stream<RemoteSettingState> get settingChanges => _settingChanges.stream;
+
+  @override
+  Future<void> set(RemoteSetting setting, int value) async {
+    final state = current(setting);
+    if (state == null || state.locked) {
+      throw StateError('${setting.name} cannot be changed now');
+    }
+    if (!state.allowed.any((allowed) => allowed.raw == value)) {
+      throw ArgumentError.value(value, 'value', 'not allowed now');
+    }
+    await _executeRetryingBusy(
+      CanonEosOperation.setDevicePropValueEx,
+      dataOut: canonPropertyPayload(_canonSettings[setting]!, value),
+    );
+  }
+
+  @override
+  Stream<void> get captureStarted => _captureStarted.stream;
+
+  /// Half press, full press, then both released. The shot counts once the
+  /// camera reports a capture (0xC18B or 0xC185): the EOS R accepts the
+  /// release and stays silent when autofocus fails. Live view is held
+  /// from the press until StorageInfoChanged, the end of the capture or
+  /// the exposure time plus a margin.
+  @override
+  Future<TriggerResult> trigger() async {
+    if (!canTrigger) {
+      throw UnsupportedError('This camera offers no remote release');
+    }
+    if (_triggering) {
+      return TriggerResult.busy;
+    }
+    _triggering = true;
+    final release = liveView?.hold() ?? () {};
+    final exposure = _exposure();
+    final capture = _CaptureWatch(_events.stream);
+    var handedOver = false;
+    try {
+      final half = await _press(CanonRemoteRelease.halfPress);
+      if (half != PtpResponseCode.ok) {
+        if (half == PtpResponseCode.deviceBusy) {
+          return TriggerResult.busy;
+        }
+        await _letGo(CanonRemoteRelease.halfPress);
+        return TriggerResult.afFailed;
+      }
+      final full = await _press(CanonRemoteRelease.fullPress, exposure);
+      if (full != PtpResponseCode.ok) {
+        await _letGo(CanonRemoteRelease.halfPress);
+        if (full == PtpResponseCode.deviceBusy) {
+          return TriggerResult.busy;
+        }
+        throw PtpResponseException(CanonEosOperation.remoteReleaseOn, full);
+      }
+      await _letGo(CanonRemoteRelease.fullPress, exposure);
+      await _letGo(CanonRemoteRelease.halfPress);
+      final started = await capture.started
+          .timeout(_quirks.captureStartTimeout + exposure)
+          .then((_) => true, onError: (_) => false);
+      if (!started) {
+        return TriggerResult.afFailed;
+      }
+      handedOver = true;
+      capture.ended
+          .timeout(exposure + _quirks.captureHoldMargin)
+          .then<void>((_) {}, onError: (_) {})
+          .whenComplete(() {
+            capture.cancel();
+            release();
+          });
+      return TriggerResult.fired;
+    } finally {
+      _triggering = false;
+      if (!handedOver) {
+        capture.cancel();
+        release();
+      }
+    }
+  }
+
+  Duration _exposure() {
+    final tv = _values[CanonEosProperty.shutterSpeed];
+    return (tv == null ? null : canonShutterDuration(tv)) ?? Duration.zero;
+  }
+
+  /// A per-call timeout covering a long exposure the release may wait for.
+  Duration? _releaseTimeout(Duration exposure) {
+    final needed = exposure + _quirks.captureHoldMargin;
+    return needed > _session.responseTimeout ? needed : null;
+  }
+
+  /// The response code of RemoteReleaseOn, after busy retries.
+  Future<int> _press(int button, [Duration exposure = Duration.zero]) async {
+    for (var attempt = 1; ; attempt++) {
+      int code;
+      try {
+        code = (await _session.execute(
+          CanonEosOperation.remoteReleaseOn,
+          params: [button, CanonRemoteRelease.withAutofocus],
+          acceptedCodes: const {PtpResponseCode.ok, PtpResponseCode.deviceBusy},
+          timeout: _releaseTimeout(exposure),
+        )).code;
+      } on PtpResponseException catch (error) {
+        code = error.responseCode;
+      }
+      if (code != PtpResponseCode.deviceBusy ||
+          attempt >= _quirks.shutterBusyRetry.attempts) {
+        return code;
+      }
+      await Future<void>.delayed(_quirks.shutterBusyRetry.delay);
+    }
+  }
+
+  Future<void> _letGo(int button, [Duration exposure = Duration.zero]) async {
+    await _session.execute(
+      CanonEosOperation.remoteReleaseOff,
+      params: [button],
+      timeout: _releaseTimeout(exposure),
+    );
+  }
+
+  Future<void> _executeRetryingBusy(
+    int opcode, {
+    List<int> params = const [],
+    Uint8List? dataOut,
+  }) async {
+    for (var attempt = 1; ; attempt++) {
+      final result = await _session.execute(
+        opcode,
+        params: params,
+        dataOut: dataOut,
+        acceptedCodes: const {PtpResponseCode.ok, PtpResponseCode.deviceBusy},
+      );
+      if (result.code == PtpResponseCode.ok) {
+        return;
+      }
+      if (attempt >= _quirks.shutterBusyRetry.attempts) {
+        throw PtpResponseException(opcode, result.code);
+      }
+      await Future<void>.delayed(_quirks.shutterBusyRetry.delay);
+    }
+  }
+
+  ({int x, int y}) _scale(NormalizedPoint point) => (
+    x: (point.x * _quirks.liveViewSpace.width).round(),
+    y: (point.y * _quirks.liveViewSpace.height).round(),
+  );
+
+  /// Moves the AF frame with SetLiveAfFrame, or with ZoomPosition when the
+  /// camera refuses it, then runs DoAf.
+  @override
+  Future<void> focusAt(NormalizedPoint point) async {
+    if (!canTouchAf) {
+      throw UnsupportedError('This camera offers no touch AF');
+    }
+    final (:x, :y) = _scale(point);
+    var placed = false;
+    if (_canSetAfFrame) {
+      try {
+        await _session.execute(
+          CanonEosOperation.setLiveAfFrame,
+          dataOut: canonAfFramePayload(x, y),
+        );
+        placed = true;
+      } on PtpResponseException {
+        // Some bodies refuse it; ZoomPosition moves the frame instead.
+      }
+    }
+    if (!placed) {
+      await _executeRetryingBusy(
+        CanonEosOperation.zoomPosition,
+        params: [x, y],
+      );
+    }
+    await _executeRetryingBusy(CanonEosOperation.doAf);
+  }
+
+  /// Moves the magnified area to [center] first, then sets the level.
+  @override
+  Future<void> zoom(int level, NormalizedPoint center) async {
+    if (!zoomLevels.contains(level)) {
+      throw ArgumentError.value(level, 'level', 'not one of $zoomLevels');
+    }
+    if (level != zoomLevels.first) {
+      final (:x, :y) = _scale(center);
+      await _executeRetryingBusy(
+        CanonEosOperation.zoomPosition,
+        params: [x, y],
+      );
+    }
+    await _executeRetryingBusy(CanonEosOperation.zoom, params: [level]);
+  }
+
+  /// Polls GetEvent at the remote interval, so changes on the body show
+  /// fast.
+  @override
+  Future<void> open() async {
+    if (_open) {
+      return;
+    }
+    _open = true;
+    _setPollInterval(_quirks.remotePollInterval);
+  }
+
+  /// Stops live view, which hands the view back to the camera's screen,
+  /// and polls at the idle interval again.
+  @override
+  Future<void> close() async {
+    if (_open) {
+      _open = false;
+      _setPollInterval(_idlePollInterval);
+    }
+    await liveView?.stop();
+  }
+}
+
+/// The capture a release caused, as the GetEvent poller reports it.
+class _CaptureWatch {
+  _CaptureWatch(Stream<CanonEvent> events) {
+    _subscription = events.listen((event) {
+      switch (event) {
+        case CanonStorageChanged():
+          _complete(_started);
+          _complete(_ended);
+        case CanonCameraStatusChanged(status: CanonCameraStatus.capturing):
+          _complete(_started);
+        case CanonCameraStatusChanged(status: CanonCameraStatus.idle)
+            when _started.isCompleted:
+          _complete(_ended);
+        default:
+          break;
+      }
+    });
+  }
+
+  late final StreamSubscription<CanonEvent> _subscription;
+  final _started = Completer<void>();
+  final _ended = Completer<void>();
+
+  Future<void> get started => _started.future;
+
+  /// StorageInfoChanged, or the camera idle again after the capture.
+  Future<void> get ended => _ended.future;
+
+  static void _complete(Completer<void> completer) {
+    if (!completer.isCompleted) {
+      completer.complete();
+    }
+  }
+
+  void cancel() => unawaited(_subscription.cancel());
+}
+
+/// [LiveView] on [CanonLiveViewLoop], one loop per [start].
+class CanonLiveView implements LiveView {
+  CanonLiveView(this._session, {required this.output});
+
+  final PtpSession _session;
+
+  /// The EVF output (0xD1B0) while live view runs.
+  final int output;
+  final _holds = LiveViewHolds();
+  final _frames = StreamController<Uint8List>.broadcast();
+  CanonLiveViewLoop? _loop;
+  Future<void>? _starting;
+  double? _fpsCap;
+
+  /// Whether a hold is outstanding.
+  bool get isHeld => _holds.isHeld;
+
+  @override
+  Stream<Uint8List> get frames => _frames.stream;
+
+  @override
+  Future<void> start() async {
+    if (_loop != null) {
+      return _starting;
+    }
+    final loop = _loop = CanonLiveViewLoop(
+      _session,
+      output: output,
+      minFrameInterval: _interval(_fpsCap),
+      holds: _holds,
+    );
+    loop.frames.listen(
+      _frames.add,
+      onError: _frames.addError,
+      onDone: () {
+        if (identical(_loop, loop)) {
+          _loop = null;
+        }
+      },
+    );
+    try {
+      await (_starting = loop.start());
+    } catch (_) {
+      if (identical(_loop, loop)) {
+        _loop = null;
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> stop() async {
+    final loop = _loop;
+    _loop = null;
+    await loop?.stop();
+  }
+
+  @override
+  double? get fpsCap => _fpsCap;
+
+  @override
+  set fpsCap(double? value) {
+    assert(value == null || value > 0, 'fpsCap must be positive');
+    _fpsCap = value;
+    _loop?.minFrameInterval = _interval(value);
+  }
+
+  static Duration? _interval(double? fps) => fps == null
+      ? null
+      : Duration(microseconds: Duration.microsecondsPerSecond ~/ fps);
+
+  @override
+  void Function() hold() => _holds.hold();
+}
