@@ -78,5 +78,5 @@ class _GenericConnection implements ProfileConnection {
   ReconnectPolicy? get reconnectPolicy => null;
 
   @override
-  Future<void> detach() async => remoteControl?.close();
+  Future<void> detach() async => remoteControl?.dispose();
 }

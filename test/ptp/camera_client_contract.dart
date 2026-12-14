@@ -111,6 +111,17 @@ void cameraClientContract(String name, OpenFakeClient open) {
       );
     });
 
+    test('an urgent thumbnail cannot take a cancel token', () async {
+      await expectLater(
+        client.thumbnail(
+          FakePtpDevice.jpegHandle,
+          urgent: true,
+          cancelToken: CancelToken(),
+        ),
+        throwsArgumentError,
+      );
+    });
+
     test('an urgent thumbnail of a photo without one is null', () async {
       expect(
         await client.thumbnail(FakePtpDevice.rawHandle, urgent: true),

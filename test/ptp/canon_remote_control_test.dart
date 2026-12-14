@@ -6,6 +6,7 @@ import 'package:shutterlink/ptp/camera_client.dart';
 import 'package:shutterlink/ptp/camera_profile.dart';
 import 'package:shutterlink/ptp/canon/canon_constants.dart';
 import 'package:shutterlink/ptp/canon/canon_eos_profile.dart';
+import 'package:shutterlink/ptp/canon/canon_events.dart';
 import 'package:shutterlink/ptp/canon/canon_property_values.dart';
 import 'package:shutterlink/ptp/canon/canon_remote_control.dart';
 import 'package:shutterlink/ptp/profile_registry.dart';
@@ -112,6 +113,38 @@ int _count(FakePtpDevice device, int opcode) =>
 }
 
 void main() {
+  group('streams', () {
+    for (final (name, end) in [
+      ('closing the client', (PtpCameraClient c, FakeUsbPipe p) => c.close()),
+      ('a lost camera', (PtpCameraClient c, FakeUsbPipe p) async => p.unplug()),
+    ]) {
+      test('end on $name', () async {
+        final device = _device();
+        final pipe = FakeUsbPipe(device);
+        final client = await connectUsb(
+          BulkLink(pipe),
+          registry: ProfileRegistry([const CanonEosProfile(quirks: _quirks)]),
+          responseTimeout: testResponseTimeout,
+          options: const ProfileOptions(eventPollInterval: testPollInterval),
+        );
+        addTearDown(client.close);
+        final remote = client.remoteControl!;
+        final ended = Future.wait([
+          remote.settingChanges.drain<void>(),
+          remote.captureStarted.drain<void>(),
+          remote.liveView!.frames.drain<void>(),
+        ]);
+
+        await end(client, pipe);
+
+        await ended.timeout(_deadline);
+        (remote as CanonRemoteControl).noteEvents(const [
+          CanonCameraStatusChanged(CanonCameraStatus.capturing),
+        ]);
+      });
+    }
+  });
+
   group('capabilities', () {
     test('a full EOS offers everything, each on its own', () async {
       final remote = (await _connect(_device())).remoteControl!;
@@ -948,6 +981,24 @@ void main() {
         expect(frame.getUint32(4, Endian.little), height ~/ 2);
       },
     );
+
+    test('a busy AF frame is asked again, not replaced', () async {
+      final device = _device()
+        ..busyResponses[CanonEosOperation.setLiveAfFrame] = 1;
+      final remote = (await _connect(device)).remoteControl!;
+
+      await remote.focusAt(NormalizedPoint.center);
+
+      expect(_count(device, CanonEosOperation.setLiveAfFrame), 2);
+      expect(_count(device, CanonEosOperation.zoomPosition), 0);
+
+      device.busyResponses[CanonEosOperation.setLiveAfFrame] = 10;
+      await expectLater(
+        remote.focusAt(NormalizedPoint.center),
+        throwsA(isA<PtpResponseException>()),
+      );
+      expect(_count(device, CanonEosOperation.zoomPosition), 0);
+    });
 
     test('a refused AF frame falls back to ZoomPosition', () async {
       final device = _device()

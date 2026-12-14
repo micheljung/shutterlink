@@ -412,6 +412,9 @@ class FakePtpDevice {
   /// Response codes that replace the normal answer, by opcode.
   final responseOverrides = <int, int>{};
 
+  /// How many more times each opcode answers DeviceBusy first.
+  final busyResponses = <int, int>{};
+
   /// Queue a PropValueChanged echo for every SetDevicePropValueEx.
   bool echoCanonProperties = false;
 
@@ -495,6 +498,11 @@ class FakePtpDevice {
       recordsOnHalfPress
         ..forEach(queueEventRecord)
         ..clear();
+    }
+    final busy = busyResponses[opcode] ?? 0;
+    if (busy > 0) {
+      busyResponses[opcode] = busy - 1;
+      return const FakePtpReply(PtpResponseCode.deviceBusy);
     }
     final override = responseOverrides[opcode];
     if (override != null) {

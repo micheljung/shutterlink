@@ -111,6 +111,7 @@ class CanonRemoteControl implements RemoteControl {
   final _events = StreamController<CanonEvent>.broadcast(sync: true);
   bool _open = false;
   bool _triggering = false;
+  bool _disposed = false;
 
   /// Whether this camera sent CameraStatusChanged in this session.
   bool _sawStatus = false;
@@ -121,6 +122,9 @@ class CanonRemoteControl implements RemoteControl {
 
   /// Takes the events of one GetEvent batch, the attach dump included.
   void noteEvents(List<CanonEvent> events) {
+    if (_disposed) {
+      return;
+    }
     // Before the events are handed on, so a status later in this batch
     // already counts.
     _sawStatus |= events.any((event) => event is CanonCameraStatusChanged);
@@ -361,13 +365,16 @@ class CanonRemoteControl implements RemoteControl {
     var placed = false;
     if (_canSetAfFrame) {
       try {
-        await _session.execute(
+        await _executeRetryingBusy(
           CanonEosOperation.setLiveAfFrame,
           dataOut: canonAfFramePayload(x, y),
         );
         placed = true;
-      } on PtpResponseException {
+      } on PtpResponseException catch (error) {
         // Some bodies refuse it; ZoomPosition moves the frame instead.
+        if (error.responseCode == PtpResponseCode.deviceBusy) {
+          rethrow;
+        }
       }
     }
     if (!placed) {
@@ -416,6 +423,18 @@ class CanonRemoteControl implements RemoteControl {
     }
     await _releaseButtons();
     await liveView?.stop();
+  }
+
+  /// Ends every stream once the session is over.
+  void dispose() {
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
+    unawaited(_settingChanges.close());
+    unawaited(_captureStarted.close());
+    unawaited(_events.close());
+    liveView?._dispose();
   }
 }
 
@@ -507,7 +526,14 @@ class CanonLiveView implements LiveView {
       minFrameInterval: _interval(_fpsCap),
       holds: _holds,
     );
-    loop.frames.listen(_frames.add, onError: _frames.addError);
+    loop.frames.listen(
+      (frame) {
+        if (!_frames.isClosed) _frames.add(frame);
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (!_frames.isClosed) _frames.addError(error, stackTrace);
+      },
+    );
     await loop.start();
   }
 
@@ -527,4 +553,6 @@ class CanonLiveView implements LiveView {
 
   @override
   void Function() hold() => _holds.hold();
+
+  void _dispose() => unawaited(_frames.close());
 }
