@@ -51,6 +51,14 @@ class DownloadCubit extends Cubit<DownloadState> {
 
   int? get chunkSize => _chunkSize;
 
+  /// Whether [start] would begin a download of [origin]. It is false while a
+  /// download runs, and while a batch of another origin is paused, which a
+  /// start must not discard.
+  bool accepts(DownloadOrigin origin) =>
+      state.status != DownloadStatus.running &&
+      !_starting &&
+      !(state.status == DownloadStatus.paused && origin != _origin);
+
   /// Downloads [groups] in [format]. [prefetched] holds the start of files
   /// already received elsewhere, such as by the preview; their transfer
   /// resumes after those bytes. [onFetched] sees each file once it is
@@ -66,8 +74,7 @@ class DownloadCubit extends Cubit<DownloadState> {
     int? chunkSize,
     DownloadOrigin origin = DownloadOrigin.browse,
   }) async {
-    if (state.status == DownloadStatus.running || _starting) return;
-    if (state.status == DownloadStatus.paused && origin != _origin) return;
+    if (!accepts(origin)) return;
     _starting = true;
     _origin = origin;
     _chunkSize = chunkSize;
@@ -129,8 +136,11 @@ class DownloadCubit extends Cubit<DownloadState> {
     }
   }
 
-  Future<void> resume(CameraClient client) async {
+  /// Resumes a paused batch. With an [origin], only a batch of that origin
+  /// is resumed, so one mode cannot continue another's.
+  Future<void> resume(CameraClient client, {DownloadOrigin? origin}) async {
     if (state.status != DownloadStatus.paused) return;
+    if (origin != null && origin != _origin) return;
     final token = _cancelToken = CancelToken();
     _emit(
       state.copyWith(
@@ -180,7 +190,10 @@ class DownloadCubit extends Cubit<DownloadState> {
     }
   }
 
-  Future<void> cancel() async {
+  /// Cancels the batch. With an [origin], only a batch of that origin is
+  /// cancelled.
+  Future<void> cancel({DownloadOrigin? origin}) async {
+    if (origin != null && origin != _origin) return;
     switch (state.status) {
       case DownloadStatus.running:
         _cancelToken?.cancel();
