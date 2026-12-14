@@ -231,7 +231,7 @@ class GenericRemoteControl implements RemoteControl {
   }
 
   /// Reads the descriptions again and announces what changed. A property
-  /// the camera refuses or describes in an unknown way is left out.
+  /// whose description fails for any reason but a lost camera is left out.
   Future<void> _refresh({RemoteSetting? only}) async {
     for (final MapEntry(key: setting, value: property) in _properties.entries) {
       if (only != null && setting != only) {
@@ -244,9 +244,10 @@ class GenericRemoteControl implements RemoteControl {
           params: [property],
         );
         _descs[setting] = PtpDevicePropDesc.parse(result.data);
-      } on PtpResponseException {
-        _descs.remove(setting);
-      } on FormatException {
+      } on CameraDisconnectedException {
+        rethrow;
+      } on Object {
+        // Refused, malformed or otherwise failed: not offered.
         _descs.remove(setting);
       }
       final now = current(setting);

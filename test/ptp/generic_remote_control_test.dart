@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
@@ -10,6 +11,8 @@ import 'package:shutterlink/ptp/generic_remote_control.dart';
 import 'package:shutterlink/ptp/profile_registry.dart';
 import 'package:shutterlink/ptp/ptp_camera_client.dart';
 import 'package:shutterlink/ptp/ptp_constants.dart';
+import 'package:shutterlink/ptp/ptp_session.dart';
+import 'package:shutterlink/ptp/ptp_transport.dart';
 import 'package:shutterlink/ptp/remote_control.dart';
 import 'package:shutterlink/usb/usb_camera_client.dart';
 import 'package:shutterlink/usb/usb_pipe.dart';
@@ -127,7 +130,100 @@ int _count(FakePtpDevice device, int opcode) =>
 
 Uint8List _u16(int value) => (PtpDataWriter()..u16(value)).toBytes();
 
+/// Answers OK to everything but GetDevicePropDesc, which throws a
+/// [StateError], or with [stall] never answers until the link is dropped.
+class _DescFailingTransport implements PtpTransport {
+  _DescFailingTransport({this.stall = false});
+
+  final bool stall;
+  final _disconnected = Completer<void>();
+  Object? _cause;
+
+  @override
+  Future<PtpTransactionResult> transact(
+    int opcode,
+    List<int> params,
+    int transactionId, {
+    Uint8List? dataOut,
+  }) async {
+    if (opcode == PtpOperation.getDevicePropDesc) {
+      if (!stall) {
+        throw StateError('broken');
+      }
+      await _disconnected.future;
+      throw CameraDisconnectedException(_cause);
+    }
+    return PtpTransactionResult(
+      code: PtpResponseCode.ok,
+      params: const [],
+      data: Uint8List(0),
+    );
+  }
+
+  @override
+  Stream<PtpEvent> get events => const Stream.empty();
+
+  @override
+  Future<void> get disconnected => _disconnected.future;
+
+  @override
+  bool get isConnected => !_disconnected.isCompleted;
+
+  @override
+  Object? get disconnectCause => _cause;
+
+  @override
+  set onActivity(void Function()? callback) {}
+
+  @override
+  set onTransferTiming(
+    void Function(int transactionId, Duration channelOverhead)? callback,
+  ) {}
+
+  @override
+  Duration? get minimumResponseTimeout => null;
+
+  @override
+  void abort(Object cause) {
+    _cause = cause;
+    close();
+  }
+
+  @override
+  void close() {
+    if (!_disconnected.isCompleted) {
+      _disconnected.complete();
+    }
+  }
+}
+
 void main() {
+  group('attach with failing descriptions', () {
+    test('an unexpected failure leaves the settings out', () async {
+      final session = PtpSession(
+        _DescFailingTransport(),
+        responseTimeout: testResponseTimeout,
+      );
+
+      final remote = await GenericRemoteControl.attach(session, _info(), null);
+
+      expect(remote, isNotNull);
+      expect(remote!.settings, isEmpty);
+    });
+
+    test('a camera that stops answering fails the attach', () async {
+      final session = PtpSession(
+        _DescFailingTransport(stall: true),
+        responseTimeout: const Duration(milliseconds: 50),
+      );
+
+      await expectLater(
+        GenericRemoteControl.attach(session, _info(), null),
+        throwsA(isA<CameraDisconnectedException>()),
+      );
+    });
+  });
+
   test('offers trigger and settings, never live view, AF or zoom', () async {
     final remote = (await _connect(_device())).remoteControl!;
 
