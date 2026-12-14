@@ -767,6 +767,78 @@ void main() {
       expect(await next, second);
     });
 
+    test('a start right after a stop waits for the restore', () async {
+      final device = _device();
+      final liveView = (await _connect(device)).remoteControl!.liveView!;
+      liveView.frames.listen(null);
+      await liveView.start();
+
+      final stopped = liveView.stop();
+      await liveView.start();
+      await stopped;
+
+      expect(device.canonPropertyPayloads.map(_decodeProperty).skip(2), [
+        (CanonEosProperty.evfOutputDevice, CanonEvfOutput.tft),
+        (CanonEosProperty.evfMode, CanonEvfMode.off),
+        (CanonEosProperty.evfMode, CanonEvfMode.on),
+        (CanonEosProperty.evfOutputDevice, CanonEvfOutput.pc),
+      ]);
+      device.liveViewFrames.add(patternBytes(8));
+      await liveView.frames.first.timeout(_deadline);
+    });
+
+    test('a stop during a pending start, then a start, ends running', () async {
+      final device = _device();
+      final liveView = (await _connect(device)).remoteControl!.liveView!;
+      liveView.frames.listen(null);
+
+      await Future.wait([liveView.start(), liveView.stop(), liveView.start()]);
+
+      expect(
+        device.canonPropertyPayloads
+            .map(_decodeProperty)
+            .toList()
+            .reversed
+            .take(2),
+        [
+          (CanonEosProperty.evfOutputDevice, CanonEvfOutput.pc),
+          (CanonEosProperty.evfMode, CanonEvfMode.on),
+        ],
+      );
+      device.liveViewFrames.add(patternBytes(8));
+      await liveView.frames.first.timeout(_deadline);
+    });
+
+    test('a start right after a failure waits for its restore', () async {
+      final device = _device();
+      final liveView = (await _connect(device)).remoteControl!.liveView!;
+      final error = liveView.frames.first;
+      await liveView.start();
+      device.viewFinderCodes.add(PtpResponseCode.generalError);
+      await expectLater(
+        error.timeout(_deadline),
+        throwsA(isA<PtpResponseException>()),
+      );
+
+      await liveView.start();
+
+      expect(device.canonProperties[CanonEosProperty.evfMode], CanonEvfMode.on);
+      expect(
+        device.canonProperties[CanonEosProperty.evfOutputDevice],
+        CanonEvfOutput.pc,
+      );
+    });
+
+    test('a busy camera is asked again to start live view', () async {
+      final device = _device()..setCanonPropertyBusyResponses = 2;
+      final liveView = (await _connect(device)).remoteControl!.liveView!;
+      liveView.frames.listen(null);
+
+      await liveView.start();
+
+      expect(device.canonProperties[CanonEosProperty.evfMode], CanonEvfMode.on);
+    });
+
     test('a refused start throws and can be tried again', () async {
       final device = _device();
       final liveView = (await _connect(device)).remoteControl!.liveView!;
