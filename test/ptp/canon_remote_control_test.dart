@@ -38,6 +38,12 @@ const _quirks = CanonEosQuirks(
   captureHoldMargin: Duration(milliseconds: 500),
 );
 
+const _longHoldQuirks = CanonEosQuirks(
+  shutterBusyRetry: RetryPolicy(attempts: 3, delay: Duration(milliseconds: 1)),
+  captureStartTimeout: Duration(milliseconds: 400),
+  captureHoldMargin: Duration(seconds: 5),
+);
+
 const _deadline = Duration(seconds: 5);
 const _settle = Duration(milliseconds: 150);
 const _tv250 = 0x78;
@@ -529,6 +535,53 @@ void main() {
       ]);
     });
 
+    test('a late status during autofocus does not count as the shot', () async {
+      final device = _device()
+        ..remoteReleaseOnBusyResponses = 1
+        ..failedAutofocusReleases = 1
+        ..recordsOnHalfPress.add(
+          cameraStatusRecord(CanonCameraStatus.capturing),
+        );
+      final remote = (await _connect(
+        device,
+        quirks: const CanonEosQuirks(
+          shutterBusyRetry: RetryPolicy(
+            attempts: 3,
+            delay: Duration(milliseconds: 200),
+          ),
+          remotePollInterval: Duration(milliseconds: 250),
+          captureStartTimeout: Duration(milliseconds: 400),
+        ),
+      )).remoteControl!;
+
+      expect(await remote.trigger(), TriggerResult.afFailed);
+    });
+
+    test('a failing release still lets go of the half press', () async {
+      final device = _device()..remoteReleaseOffFailures = 1;
+      final remote = (await _connect(device)).remoteControl!;
+
+      expect(await remote.trigger(), TriggerResult.fired);
+      expect(_calls(device).last, [
+        CanonEosOperation.remoteReleaseOff,
+        CanonRemoteRelease.halfPress,
+      ]);
+    });
+
+    test('a failed release after an AF failure is retried on close', () async {
+      final device = _device()
+        ..halfPressFailureCode = 0xA008
+        ..remoteReleaseOffFailures = 1;
+      final remote = (await _connect(device)).remoteControl!;
+
+      expect(await remote.trigger(), TriggerResult.afFailed);
+      expect(_count(device, CanonEosOperation.remoteReleaseOff), 1);
+
+      await remote.close();
+      await remote.close();
+      expect(_count(device, CanonEosOperation.remoteReleaseOff), 2);
+    });
+
     test('a second trigger while one runs is busy', () async {
       final device = _device();
       final remote = (await _connect(device)).remoteControl!;
@@ -595,7 +648,9 @@ void main() {
           captureHoldMargin: Duration(seconds: 5),
         ),
       );
-      device.exposureTime = exposure;
+      device
+        ..exposureTime = exposure
+        ..captureObjectDelay = const Duration(milliseconds: 600);
       final other = liveView.hold();
 
       expect(await remote.trigger(), TriggerResult.fired);
@@ -605,8 +660,39 @@ void main() {
       expect(liveView.isHeld, isTrue);
       expect(await framesFlow(), isFalse);
       await Future<void>.delayed(exposure);
+      expect(liveView.isHeld, isTrue, reason: '0xC185 is not the end');
+      await Future<void>.delayed(
+        device.captureObjectDelay + device.captureIdleDelay + _settle,
+      );
       expect(liveView.isHeld, isFalse);
       expect(await framesFlow(), isTrue);
+    });
+
+    for (final storageFirst in [false, true]) {
+      test('0xC185 in the batch of 0xC18B = 1 does not end the hold '
+          '(0xC185 first: $storageFirst)', () async {
+        await startLiveView(_longHoldQuirks);
+        device
+          ..storageChangedBeforeStatus = storageFirst
+          ..captureObjectDelay = const Duration(milliseconds: 600);
+
+        expect(await remote.trigger(), TriggerResult.fired);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(liveView.isHeld, isTrue);
+        await Future<void>.delayed(
+          const Duration(milliseconds: 300) + device.captureIdleDelay + _settle,
+        );
+        expect(liveView.isHeld, isFalse);
+      });
+    }
+
+    test('a body without a status ends the hold on 0xC185', () async {
+      await startLiveView(_longHoldQuirks);
+      device.captureSendsStatus = false;
+
+      expect(await remote.trigger(), TriggerResult.fired);
+      await Future<void>.delayed(_settle);
+      expect(liveView.isHeld, isFalse);
     });
 
     test('the hold ends after the exposure plus a margin at most', () async {

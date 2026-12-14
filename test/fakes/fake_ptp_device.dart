@@ -452,6 +452,16 @@ class FakePtpDevice {
   /// Whether a shot sends StorageInfoChanged, as the EOS R does.
   bool captureSendsStorageChanged = true;
 
+  /// Event records queued when the next half press arrives, as a late event
+  /// of an earlier shot.
+  final recordsOnHalfPress = <Uint8List>[];
+
+  /// Whether a shot sends CameraStatusChanged, as the EOS R does.
+  bool captureSendsStatus = true;
+
+  /// StorageInfoChanged comes before the capturing status in the batch.
+  bool storageChangedBeforeStatus = false;
+
   /// SetDevicePropValueEx answers DeviceBusy this many times first.
   int setCanonPropertyBusyResponses = 0;
 
@@ -480,6 +490,12 @@ class FakePtpDevice {
     final p = params;
     FakeObject? object(int handle) =>
         objects.firstWhereOrNull((o) => o.handle == handle);
+    if (opcode == CanonEosOperation.remoteReleaseOn &&
+        p.firstOrNull == CanonRemoteRelease.halfPress) {
+      recordsOnHalfPress
+        ..forEach(queueEventRecord)
+        ..clear();
+    }
     final override = responseOverrides[opcode];
     if (override != null) {
       return FakePtpReply(override);
@@ -654,16 +670,26 @@ class FakePtpDevice {
       for (final _ in captureFormats) _firstCapturedHandle + _capturedCount++,
     ];
     _capturing = true;
-    queueEventRecord(cameraStatusRecord(CanonCameraStatus.capturing));
+    void status(int value) {
+      if (captureSendsStatus) {
+        queueEventRecord(cameraStatusRecord(value));
+      }
+    }
+
     void storageChanged() {
       if (captureSendsStorageChanged) {
         queueEventRecord(storageChangedRecord(fakeStorageId));
       }
     }
 
-    if (exposureTime == Duration.zero) {
+    if (exposureTime == Duration.zero && storageChangedBeforeStatus) {
+      storageChanged();
+      status(CanonCameraStatus.capturing);
+    } else if (exposureTime == Duration.zero) {
+      status(CanonCameraStatus.capturing);
       storageChanged();
     } else {
+      status(CanonCameraStatus.capturing);
       Timer(exposureTime, storageChanged);
     }
     Timer(exposureTime + captureObjectDelay, () {
@@ -687,7 +713,7 @@ class FakePtpDevice {
     });
     Timer(exposureTime + captureObjectDelay + captureIdleDelay, () {
       _capturing = false;
-      queueEventRecord(cameraStatusRecord(CanonCameraStatus.idle));
+      status(CanonCameraStatus.idle);
     });
   }
 
