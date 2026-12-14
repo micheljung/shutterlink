@@ -81,6 +81,9 @@ class PtpCameraClient implements CameraClient {
   final _folderListings = <(int, int), Set<int>>{};
   Set<int>? _walkedStorages;
 
+  /// Bumped on every clear, so a walk that began before one stores nothing.
+  int _folderGeneration = 0;
+
   @override
   final CameraDeviceInfo deviceInfo;
 
@@ -211,25 +214,32 @@ class PtpCameraClient implements CameraClient {
   void forgetFolderInfo() => _clearFolderInfo();
 
   void _clearFolderInfo() {
+    _folderGeneration++;
     _folderInfoCache.clear();
     _folderListings.clear();
   }
 
-  Future<List<int>> _walkNewestFolders() async {
+  /// Under [FolderInfoCachePolicy.keepAcrossStorageChange] a StorageChanged
+  /// does not clear the cache, so a swapped card could reuse its handles
+  /// under other names. The chosen folder's info is then read again, and a
+  /// new name makes the walk start over cold.
+  Future<List<int>> _walkNewestFolders({bool cold = false}) async {
+    final walk = _FolderWalk(_folderGeneration);
     final storages = parseU32Array(
       (await _session.execute(PtpOperation.getStorageIds)).data,
     );
+    final keep =
+        folderInfoCachePolicy == FolderInfoCachePolicy.keepAcrossStorageChange;
     final walked = _walkedStorages;
-    if (folderInfoCachePolicy ==
-            FolderInfoCachePolicy.keepAcrossStorageChange &&
-        walked != null &&
-        !walked.containsAll(storages)) {
+    if (keep && walked != null && !walked.containsAll(storages)) {
       _clearFolderInfo();
+      walk.generation = _folderGeneration;
     }
     _walkedStorages = storages.toSet();
     final handles = <int>[];
     for (final storage in storages) {
       final dcim = (await _folders(
+        walk,
         storage,
         PtpHandle.root,
       )).firstWhereOrNull((folder) => folder.name == _dcimFolderName);
@@ -237,13 +247,25 @@ class PtpCameraClient implements CameraClient {
         continue;
       }
       final newest = maxBy([
-        for (final folder in await _folders(storage, dcim.handle))
+        for (final folder in await _folders(walk, storage, dcim.handle))
           if (_dcfFolderName.firstMatch(folder.name) case final match?)
-            (handle: folder.handle, number: int.parse(match[1]!)),
+            (
+              handle: folder.handle,
+              name: folder.name,
+              number: int.parse(match[1]!),
+            ),
       ], (folder) => folder.number);
-      if (newest != null) {
-        handles.addAll(await _handlesIn(storage, newest.handle));
+      if (newest == null) {
+        continue;
       }
+      if (keep && !cold && !walk.fetched.contains(newest.handle)) {
+        final fresh = await _fetchFolderInfo(newest.handle);
+        if (fresh.name != newest.name) {
+          _clearFolderInfo();
+          return _walkNewestFolders(cold: true);
+        }
+      }
+      handles.addAll(await _handlesIn(storage, newest.handle));
     }
     return handles;
   }
@@ -258,19 +280,31 @@ class PtpCameraClient implements CameraClient {
   /// A handle missing from an earlier listing of [parent] means the card
   /// changed, so every cached info may be stale.
   Future<List<({int handle, String name})>> _folders(
+    _FolderWalk walk,
     int storage,
     int parent,
   ) async {
     final listed = await _handlesIn(storage, parent);
     final previous = _folderListings[(storage, parent)];
-    if (previous != null && !listed.toSet().containsAll(previous)) {
+    if (walk.generation == _folderGeneration &&
+        previous != null &&
+        !listed.toSet().containsAll(previous)) {
       _clearFolderInfo();
+      walk.generation = _folderGeneration;
     }
-    _folderListings[(storage, parent)] = listed.toSet();
+    if (walk.generation == _folderGeneration) {
+      _folderListings[(storage, parent)] = listed.toSet();
+    }
     final folders = <({int handle, String name})>[];
     for (final handle in listed) {
-      final info = _folderInfoCache[(storage, handle)] ??=
-          await _fetchFolderInfo(handle);
+      final cached = _folderInfoCache[(storage, handle)];
+      final info = cached ?? await _fetchFolderInfo(handle);
+      if (cached == null) {
+        walk.fetched.add(handle);
+        if (walk.generation == _folderGeneration) {
+          _folderInfoCache[(storage, handle)] = info;
+        }
+      }
       if (info.format == PtpObjectFormat.association) {
         folders.add((handle: handle, name: info.name));
       }
@@ -509,4 +543,13 @@ class PtpCameraClient implements CameraClient {
     await _profile.detach();
     _transport.close();
   }
+}
+
+/// One walk of [PtpCameraClient.newestFolderHandles]: the cache generation
+/// it may write to, and the infos it read from the camera.
+class _FolderWalk {
+  _FolderWalk(this.generation);
+
+  int generation;
+  final fetched = <int>{};
 }
