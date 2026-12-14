@@ -119,6 +119,7 @@ class _LiveViewProbeState extends State<LiveViewProbe> {
     if (widget.client != oldWidget.client) {
       _settle(() async {
         await _stop();
+        if (!mounted) return;
         _own(_canon?.session);
         if (_wantRunning) _start();
         if (mounted) setState(() {});
@@ -229,6 +230,7 @@ class _LiveViewProbeState extends State<LiveViewProbe> {
     _settle(() async {
       if (_loop == null) return;
       await _stop();
+      if (!mounted) return;
       _start();
       if (mounted) setState(() {});
     });

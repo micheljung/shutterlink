@@ -179,6 +179,7 @@ class ConnectionSupervisor {
     _target = UsbTarget(device);
     _usbPresent = true;
     _permissionRequested = false;
+    _unansweredRetries = 0;
     if (_client == null) _retryNow();
   }
 
@@ -188,7 +189,9 @@ class ConnectionSupervisor {
       _usbPresent = false;
       _userActionNeeded = false;
       _unansweredRetries = 0;
+      final wasNotResponding = _notResponding;
       _notResponding = false;
+      if (_running && wasNotResponding) _emitReconnecting();
     }
   }
 
