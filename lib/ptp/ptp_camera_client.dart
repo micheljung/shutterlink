@@ -426,10 +426,13 @@ class PtpCameraClient implements CameraClient {
     CancelToken? cancelToken,
     bool urgent = false,
   }) async {
-    assert(
-      !urgent || cancelToken == null,
-      'An urgent thumbnail cannot be cancelled',
-    );
+    if (urgent && cancelToken != null) {
+      throw ArgumentError.value(
+        cancelToken,
+        'cancelToken',
+        'An urgent thumbnail cannot be cancelled',
+      );
+    }
     try {
       final result = urgent
           ? await _session.execute(PtpOperation.getThumb, params: [handle])

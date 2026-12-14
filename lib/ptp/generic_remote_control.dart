@@ -216,6 +216,12 @@ class GenericRemoteControl implements RemoteControl {
     _poller = null;
   }
 
+  /// Stops polling and ends [settingChanges] once the session is over.
+  Future<void> dispose() async {
+    await close();
+    unawaited(_settingChanges.close());
+  }
+
   Future<void> _poll() async {
     if (_pollInFlight) {
       return;
@@ -224,7 +230,7 @@ class GenericRemoteControl implements RemoteControl {
     try {
       await _refresh();
     } on CameraDisconnectedException {
-      await close();
+      await dispose();
     } finally {
       _pollInFlight = false;
     }
@@ -251,7 +257,7 @@ class GenericRemoteControl implements RemoteControl {
         _descs.remove(setting);
       }
       final now = current(setting);
-      if (now != null && now != before) {
+      if (now != null && now != before && !_settingChanges.isClosed) {
         _settingChanges.add(now);
       }
     }

@@ -147,7 +147,10 @@ class _CanonEosConnection implements ProfileConnection {
     this.shutter,
     this._idlePollInterval,
   ) {
-    _session.disconnected.then((_) => _stop());
+    _session.disconnected.then((_) {
+      _stop();
+      remoteControl?.dispose();
+    });
     remoteControl = CanonRemoteControl.from(
       _session,
       _supported,
@@ -318,6 +321,7 @@ class _CanonEosConnection implements ProfileConnection {
         ?.close()
         .timeout(_session.responseTimeout * 3 + _remoteModeExitTimeout)
         .then<void>((_) {}, onError: (_) {});
+    remoteControl?.dispose();
     if (!_supported.contains(CanonEosOperation.setRemoteMode)) {
       return;
     }

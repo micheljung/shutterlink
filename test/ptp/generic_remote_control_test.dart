@@ -395,6 +395,15 @@ void main() {
     });
   });
 
+  test('settingChanges ends when the client closes', () async {
+    final client = await _connect(_device());
+    final ended = client.remoteControl!.settingChanges.drain<void>();
+
+    await client.close();
+
+    await ended.timeout(_deadline);
+  });
+
   group('polling', () {
     test('a body change shows within one poll while open', () {
       fakeAsync((async) {
