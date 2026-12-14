@@ -223,6 +223,38 @@ void main() {
       expect(await client.newestFolderHandles(), [newShotHandle]);
     });
 
+    test('the fallback finds a newer folder that reuses a handle', () async {
+      final client = await open(
+        policy: FolderInfoCachePolicy.keepAcrossStorageChange,
+      );
+      device.objects.add(folder(newFolderHandle, '101CANON'));
+      expect(await client.newestFolderHandles(), isEmpty);
+
+      // The new card keeps both handles and the other folder's name, but its
+      // first folder is now the newest.
+      final first = device.objects.firstWhere(
+        (o) => o.handle == FakePtpDevice.folderHandle,
+      );
+      device.objects
+        ..remove(first)
+        ..add(
+          FakeObject(
+            handle: first.handle,
+            format: first.format,
+            filename: '102CANON',
+            parent: first.parent,
+          ),
+        );
+
+      expect(
+        await client.newestFolderHandles(),
+        unorderedEquals([
+          for (final o in device.objects)
+            if (o.parent == FakePtpDevice.folderHandle) o.handle,
+        ]),
+      );
+    });
+
     test('a walk that began before a clear stores nothing', () async {
       final client = await open();
       final walk = client.newestFolderHandles();

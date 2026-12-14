@@ -221,8 +221,8 @@ class PtpCameraClient implements CameraClient {
 
   /// Under [FolderInfoCachePolicy.keepAcrossStorageChange] a StorageChanged
   /// does not clear the cache, so a swapped card could reuse its handles
-  /// under other names. The chosen folder's info is then read again, and a
-  /// new name makes the walk start over cold.
+  /// under other names. The info of every DCIM child is then read again, and
+  /// a change makes the walk start over cold.
   Future<List<int>> _walkNewestFolders({bool cold = false}) async {
     final walk = _FolderWalk(_folderGeneration);
     final storages = parseU32Array(
@@ -246,24 +246,23 @@ class PtpCameraClient implements CameraClient {
       if (dcim == null) {
         continue;
       }
+      final children = await _folders(
+        walk,
+        storage,
+        dcim.handle,
+        revalidate: keep && !cold,
+      );
+      if (walk.stale) {
+        _clearFolderInfo();
+        return _walkNewestFolders(cold: true);
+      }
       final newest = maxBy([
-        for (final folder in await _folders(walk, storage, dcim.handle))
+        for (final folder in children)
           if (_dcfFolderName.firstMatch(folder.name) case final match?)
-            (
-              handle: folder.handle,
-              name: folder.name,
-              number: int.parse(match[1]!),
-            ),
+            (handle: folder.handle, number: int.parse(match[1]!)),
       ], (folder) => folder.number);
       if (newest == null) {
         continue;
-      }
-      if (keep && !cold && !walk.fetched.contains(newest.handle)) {
-        final fresh = await _fetchFolderInfo(newest.handle);
-        if (fresh.name != newest.name) {
-          _clearFolderInfo();
-          return _walkNewestFolders(cold: true);
-        }
       }
       handles.addAll(await _handlesIn(storage, newest.handle));
     }
@@ -278,12 +277,14 @@ class PtpCameraClient implements CameraClient {
   );
 
   /// A handle missing from an earlier listing of [parent] means the card
-  /// changed, so every cached info may be stale.
+  /// changed, so every cached info may be stale. With [revalidate], cached
+  /// infos are read again and a difference marks the [walk] stale.
   Future<List<({int handle, String name})>> _folders(
     _FolderWalk walk,
     int storage,
-    int parent,
-  ) async {
+    int parent, {
+    bool revalidate = false,
+  }) async {
     final listed = await _handlesIn(storage, parent);
     final previous = _folderListings[(storage, parent)];
     if (walk.generation == _folderGeneration &&
@@ -300,10 +301,11 @@ class PtpCameraClient implements CameraClient {
       final cached = _folderInfoCache[(storage, handle)];
       final info = cached ?? await _fetchFolderInfo(handle);
       if (cached == null) {
-        walk.fetched.add(handle);
         if (walk.generation == _folderGeneration) {
           _folderInfoCache[(storage, handle)] = info;
         }
+      } else if (revalidate && info != await _fetchFolderInfo(handle)) {
+        walk.stale = true;
       }
       if (info.format == PtpObjectFormat.association) {
         folders.add((handle: handle, name: info.name));
@@ -554,5 +556,5 @@ class _FolderWalk {
   _FolderWalk(this.generation);
 
   int generation;
-  final fetched = <int>{};
+  bool stale = false;
 }
