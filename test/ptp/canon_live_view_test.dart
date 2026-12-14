@@ -168,23 +168,28 @@ void main() {
         expect(live.notReadyCount, 0);
       });
 
-      test('cancelling the frames stops fetching and restores TFT', () async {
+      test('cancelling the frames stops and leaves live view', () async {
         device.liveViewFrames.addAll(_frames());
         final live = loop();
         final first = live.frames.first.timeout(_frameDeadline);
         await live.start();
         await first;
+        await live.stop();
 
         expect(
           device.canonProperties[CanonEosProperty.evfOutputDevice],
           CanonEvfOutput.tft,
+        );
+        expect(
+          device.canonProperties[CanonEosProperty.evfMode],
+          CanonEvfMode.off,
         );
         final requests = _viewFinderRequests(device);
         await Future<void>.delayed(_settle);
         expect(_viewFinderRequests(device), requests);
       });
 
-      test('stop closes the frames and restores TFT', () async {
+      test('stop closes the frames and leaves live view', () async {
         final live = loop();
         final done = live.frames.toList();
         await live.start();
@@ -193,10 +198,10 @@ void main() {
         await live.stop();
 
         expect(await done.timeout(_frameDeadline), isEmpty);
-        expect(device.canonPropertyPayloads.map(_decode).last, (
-          CanonEosProperty.evfOutputDevice,
-          CanonEvfOutput.tft,
-        ));
+        expect(device.canonPropertyPayloads.map(_decode).skip(2), [
+          (CanonEosProperty.evfOutputDevice, CanonEvfOutput.tft),
+          (CanonEosProperty.evfMode, CanonEvfMode.off),
+        ]);
         expect(
           () => live.start(),
           throwsStateError,
