@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'camera_client.dart';
 import 'dataset.dart';
 import 'ptp_session.dart';
+import 'remote_control.dart';
 import 'shutter_control.dart';
 
 /// Vendor behaviour on top of standard PTP, chosen from the DeviceInfo.
@@ -44,6 +45,9 @@ abstract interface class ProfileConnection {
 
   /// Null keeps the supervisor's own backoff.
   ReconnectPolicy? get reconnectPolicy;
+
+  /// Remote shooting, or null when the camera offers none.
+  RemoteControl? get remoteControl;
 
   /// Stops event delivery and runs the vendor goodbye, if any.
   Future<void> detach();

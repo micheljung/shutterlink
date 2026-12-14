@@ -6,6 +6,7 @@ import '../camera_profile.dart';
 import '../dataset.dart';
 import '../ptp_constants.dart';
 import '../ptp_session.dart';
+import '../remote_control.dart';
 import '../shutter_control.dart';
 import 'canon_constants.dart';
 import 'canon_events.dart';
@@ -126,6 +127,9 @@ class _CanonEosConnection implements ProfileConnection {
 
   @override
   final CanonEosShutter? shutter;
+
+  @override
+  RemoteControl? get remoteControl => null;
 
   final PtpSession _session;
   final Set<int> _supported;

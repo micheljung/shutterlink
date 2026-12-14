@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:equatable/equatable.dart';
 
+import 'remote_control.dart';
 import 'shutter_control.dart';
 
 class CameraIdentity extends Equatable {
@@ -171,7 +172,13 @@ abstract interface class CameraClient {
 
   Future<DateTime?> cameraTime();
 
-  Future<Uint8List?> thumbnail(int handle, {CancelToken? cancelToken});
+  /// An [urgent] read jumps the queue of background reads, such as the
+  /// gallery's, and cannot be cancelled.
+  Future<Uint8List?> thumbnail(
+    int handle, {
+    CancelToken? cancelToken,
+    bool urgent = false,
+  });
 
   /// Whether [thumbnail] already shows a photo the right way up. A camera's
   /// thumbnail is stored as the sensor saw it, whichever way the camera was
@@ -203,6 +210,9 @@ abstract interface class CameraClient {
   /// Fires the shutter over the cable, or null when the camera offers no
   /// remote capture.
   ShutterControl? get shutter;
+
+  /// Remote shooting, or null when the camera offers none.
+  RemoteControl? get remoteControl;
 
   Future<void> close();
 }

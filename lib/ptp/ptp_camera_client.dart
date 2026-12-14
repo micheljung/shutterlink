@@ -12,6 +12,7 @@ import 'profile_registry.dart';
 import 'ptp_constants.dart';
 import 'ptp_session.dart';
 import 'ptp_transport.dart';
+import 'remote_control.dart';
 import 'shutter_control.dart';
 
 const ptpDownloadChunkSize = 1024 * 1024;
@@ -301,14 +302,26 @@ class PtpCameraClient implements CameraClient {
     }
   }
 
+  /// An [urgent] read goes on the session's high-priority queue, so it is
+  /// neither held back by a download nor queued behind gallery thumbnails.
   @override
-  Future<Uint8List?> thumbnail(int handle, {CancelToken? cancelToken}) async {
+  Future<Uint8List?> thumbnail(
+    int handle, {
+    CancelToken? cancelToken,
+    bool urgent = false,
+  }) async {
+    assert(
+      !urgent || cancelToken == null,
+      'An urgent thumbnail cannot be cancelled',
+    );
     try {
-      final result = await _session.executeLowPriority(
-        PtpOperation.getThumb,
-        params: [handle],
-        cancelToken: cancelToken,
-      );
+      final result = urgent
+          ? await _session.execute(PtpOperation.getThumb, params: [handle])
+          : await _session.executeLowPriority(
+              PtpOperation.getThumb,
+              params: [handle],
+              cancelToken: cancelToken,
+            );
       return result.data.isEmpty ? null : result.data;
     } on PtpResponseException {
       return null;
@@ -367,6 +380,9 @@ class PtpCameraClient implements CameraClient {
 
   @override
   ShutterControl? get shutter => _profile.shutter;
+
+  @override
+  RemoteControl? get remoteControl => _profile.remoteControl;
 
   @override
   bool get canDelete =>

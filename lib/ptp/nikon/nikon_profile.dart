@@ -8,6 +8,7 @@ import '../initiate_capture_shutter.dart';
 import '../ptp_constants.dart';
 import '../ptp_protocol_exception.dart';
 import '../ptp_session.dart';
+import '../remote_control.dart';
 import '../shutter_control.dart';
 import 'nikon_constants.dart';
 import 'nikon_events.dart';
@@ -69,6 +70,9 @@ class _NikonConnection implements ProfileConnection {
 
   @override
   final ShutterControl? shutter;
+
+  @override
+  RemoteControl? get remoteControl => null;
 
   @override
   ReconnectPolicy? get reconnectPolicy => null;
