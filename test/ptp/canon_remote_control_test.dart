@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
@@ -104,17 +103,19 @@ Future<PtpCameraClient> _connect(
 Future<void> _polls(FakePtpDevice device, int count) =>
     _until(() => true, after: device, polls: count);
 
-/// Until [done] holds, checked every few milliseconds; with [after], not
-/// before the device answered [polls] more GetEvents.
+/// Until [done] holds, checked every few milliseconds, failing after
+/// [within]; with [after], not before the device answered [polls] more
+/// GetEvents.
 Future<void> _until(
   bool Function() done, {
   FakePtpDevice? after,
   int polls = 0,
+  Duration within = _deadline,
 }) async {
   final target = (after?.getEventCount ?? 0) + polls;
   final clock = Stopwatch()..start();
-  while (!done() || (after != null && after.getEventCount <= target)) {
-    if (clock.elapsed > _deadline) {
+  while (!done() || (after != null && after.getEventCount < target)) {
+    if (clock.elapsed > within) {
       fail('Timed out waiting');
     }
     await Future<void>.delayed(const Duration(milliseconds: 5));
@@ -677,6 +678,21 @@ void main() {
       },
     );
 
+    test('a trigger after close is busy until the next open', () async {
+      final device = _device();
+      final remote = (await _connect(device)).remoteControl!;
+      await remote.open();
+
+      final closing = remote.close();
+      expect(await remote.trigger(), TriggerResult.busy);
+      await closing;
+      expect(await remote.trigger(), TriggerResult.busy);
+      expect(device.vendorCalls, isEmpty);
+
+      await remote.open();
+      expect(await remote.trigger(), TriggerResult.fired);
+    });
+
     test('close while idle sends no release', () async {
       final device = _device();
       final remote = (await _connect(device)).remoteControl!;
@@ -786,7 +802,12 @@ void main() {
         expect(liveView.isHeld, isTrue);
 
         device.queueEventRecord(cameraStatusRecord(CanonCameraStatus.idle));
-        await _until(() => !liveView.isHeld);
+        // Well inside the 5 s hold margin, so only the idle status can
+        // have ended the hold.
+        await _until(
+          () => !liveView.isHeld,
+          within: _longHoldQuirks.captureHoldMargin ~/ 5,
+        );
       });
     }
 
@@ -1011,30 +1032,33 @@ void main() {
       );
     });
 
-    test(
-      'closing the client restores live view before the remote mode',
-      () async {
+    test('closing the client restores live view before the remote mode', () {
+      fakeAsync((async) {
         // Enough queued work that closing takes longer than a few
         // response timeouts: a trigger's busy presses and live view's
-        // busy start.
+        // busy start, each USB read taking 300 ms of fake time.
         final device = _device()
           ..setCanonPropertyBusyResponses = 2
           ..remoteReleaseOnBusyResponses = 2;
-        final client = await connectUsb(
+        late PtpCameraClient client;
+        connectUsb(
           BulkLink(
             FakeUsbPipe(device, readDelay: const Duration(milliseconds: 300)),
           ),
           registry: ProfileRegistry([const CanonEosProfile(quirks: _quirks)]),
           responseTimeout: testResponseTimeout,
           options: const ProfileOptions(eventPollInterval: Duration(hours: 1)),
-        );
+        ).then((c) => client = c);
+        async.elapse(_deadline);
         final remote = client.remoteControl!;
         final liveView = remote.liveView!..frames.listen(null);
-        unawaited(liveView.start());
-        unawaited(remote.trigger());
+        liveView.start();
+        remote.trigger();
+        var closed = false;
+        client.close().then((_) => closed = true);
+        async.elapse(const Duration(minutes: 1));
 
-        await client.close();
-
+        expect(closed, isTrue);
         final opcodes = device.receivedOpcodes;
         expect(
           opcodes.lastIndexOf(CanonEosOperation.setRemoteMode),
@@ -1053,8 +1077,8 @@ void main() {
             (CanonEosProperty.evfOutputDevice, CanonEvfOutput.tft),
           ],
         );
-      },
-    );
+      });
+    });
 
     test('closing the client leaves live view', () async {
       final device = _device();
