@@ -70,6 +70,9 @@ class _NikonConnection implements ProfileConnection {
   @override
   final ShutterControl? shutter;
 
+  @override
+  ReconnectPolicy? get reconnectPolicy => null;
+
   final PtpSession _session;
   final void Function(Uint8List data)? _onEventData;
   final _events = StreamController<ProfileEvent>();
