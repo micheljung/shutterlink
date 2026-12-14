@@ -331,6 +331,7 @@ class PtpCameraClient implements CameraClient {
     CancelToken? cancelToken,
     int? chunkSize,
   }) async {
+    assert(chunkSize == null || chunkSize > 0, 'chunkSize must be positive');
     final release = _session.holdLowPriority();
     try {
       final end = length == null

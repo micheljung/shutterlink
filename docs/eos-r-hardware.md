@@ -50,8 +50,11 @@ Android MethodChannel. Wi-Fi items are still open.
   576 GetViewFinderData requests for 30 s. EVF output 3 right after it
   worked, and from then on output 2 worked too.
 - **USB fps:** 59.0 and 58.6 fps over 30 s on EVF output 2, 51.7 fps on
-  output 3. Frames are about 216 KiB JPEGs at 960x640. Time to first byte
-  7 ms mean (p95 14–16 ms), transfer 9–12 ms mean (p95 19–23 ms).
+  output 3. Frames are about 216 KiB JPEGs at 960x640 (checked by hand). Time to
+  first chunk 7 ms mean (p95 14–16 ms), transfer 9–12 ms mean (p95 19–23
+  ms). Over USB the first chunk is the first read of up to 128 KiB, so
+  a frame arrives in two reads and this is not the camera's latency; don't
+  compare it with the Wi-Fi time to first byte.
 - **10-minute soak, USB (EVF output 3):** 33928 frames, 56.6 fps average,
   52–61 fps in every second, 268 × 0xA102, no 0x2019, no errors and no
   watchdog aborts.
@@ -73,7 +76,8 @@ Android MethodChannel. Wi-Fi items are still open.
   first diff of 885 ms). The newest-folder diff is 7 transactions in
   47–232 ms once warm.
 - **Echo latency (ISO via SetDevicePropValueEx, live view on):** the echo
-  follows the poll interval. 250 ms polling: mean 252 ms, max 268 ms, fps
+  follows the poll interval. The fps costs are approximate (±1 fps, a 2 s
+  baseline, and they include the set commands). 250 ms polling: mean 252 ms, max 268 ms, fps
   cost 11.5. 350 ms: 351 / 366 ms, cost 7.1. 500 ms: 503 / 518 ms, cost
   6.5. Without polling, live view ran at 59.0 fps.
 - **Zoom (0x9158, level 5)** answers 0x2001, but the frames that follow
@@ -83,8 +87,9 @@ Android MethodChannel. Wi-Fi items are still open.
   0x2001. Whether the AF point moved was not checked on the camera.
 - **USB through the Android bridge (Pixel 8, Android 17, profile build):**
   29.9 fps on EVF output 3 and 29.8 fps on output 2 (30 s averages).
-  Time to first byte 14 ms mean, transfer 15.6 ms mean, channel overhead
-  12.7 ms mean (p95 about 20 ms), about 38 % of the frame time. That counts
+  Time to first chunk 14 ms mean, transfer 15.6 ms mean, channel overhead
+  12.7 ms mean (p95 about 20 ms), about 38 % of the frame time (worked out
+  by hand from 12.7 ms × 29.9 fps). That counts
   as bridge-bound, but the 15 fps bar is met without a native frame loop;
   one could lift USB towards the 52–59 fps libusb reaches.
 - **The warm-up shows on Android too:** the first live view on output 2

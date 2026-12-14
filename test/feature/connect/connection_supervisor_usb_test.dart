@@ -350,6 +350,15 @@ void main() {
       expect(targets, hasLength(ConnectionSupervisor.notRespondingAfter));
     });
 
+    test('unplugging the cable clears the message at once', () async {
+      await wedge();
+
+      watcher.detach(canon);
+      supervisor.usbDetached(canon);
+
+      expect(events.reconnecting.last, usbRetrying);
+    });
+
     test('a power-cycle clears it and reconnects', () async {
       final client = await wedge();
 
