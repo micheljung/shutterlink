@@ -112,8 +112,18 @@ class CanonRemoteControl implements RemoteControl {
   bool _open = false;
   bool _triggering = false;
 
+  /// Whether this camera sent CameraStatusChanged in this session.
+  bool _sawStatus = false;
+
+  /// A press was sent and no release has succeeded since.
+  bool _halfHeld = false;
+  bool _fullHeld = false;
+
   /// Takes the events of one GetEvent batch, the attach dump included.
   void noteEvents(List<CanonEvent> events) {
+    // Before the events are handed on, so a status later in this batch
+    // already counts.
+    _sawStatus |= events.any((event) => event is CanonCameraStatusChanged);
     final before = {
       for (final setting in RemoteSetting.values) setting: current(setting),
     };
@@ -188,10 +198,11 @@ class CanonRemoteControl implements RemoteControl {
   Stream<void> get captureStarted => _captureStarted.stream;
 
   /// Half press, full press, then both released. The shot counts once the
-  /// camera reports a capture (0xC18B or 0xC185): the EOS R accepts the
-  /// release and stays silent when autofocus fails. Live view is held
-  /// from the press until StorageInfoChanged, the end of the capture or
-  /// the exposure time plus a margin.
+  /// camera reports a capture (0xC18B = 1, or 0xC185 on a body that sends
+  /// no status): the EOS R accepts the release and stays silent when
+  /// autofocus fails. Live view is held from the press until the camera is
+  /// idle again (0xC18B = 0), or the exposure time plus a margin. The EOS R
+  /// sends 0xC185 at the start of a capture, before the file is saved.
   @override
   Future<TriggerResult> trigger() async {
     if (!canTrigger) {
@@ -203,27 +214,34 @@ class CanonRemoteControl implements RemoteControl {
     _triggering = true;
     final release = liveView?.hold() ?? () {};
     final exposure = _exposure();
-    final capture = _CaptureWatch(_events.stream);
+    _CaptureWatch? capture;
     var handedOver = false;
     try {
+      _halfHeld = true;
       final half = await _press(CanonRemoteRelease.halfPress);
+      if (half == PtpResponseCode.deviceBusy) {
+        _halfHeld = false;
+        return TriggerResult.busy;
+      }
       if (half != PtpResponseCode.ok) {
-        if (half == PtpResponseCode.deviceBusy) {
-          return TriggerResult.busy;
-        }
-        await _letGo(CanonRemoteRelease.halfPress);
+        await _releaseButtons();
         return TriggerResult.afFailed;
       }
-      final full = await _press(CanonRemoteRelease.fullPress, exposure);
-      if (full != PtpResponseCode.ok) {
-        await _letGo(CanonRemoteRelease.halfPress);
+      try {
+        // Opened only now: events during autofocus are not this shot.
+        capture = _CaptureWatch(_events.stream, () => _sawStatus);
+        _fullHeld = true;
+        final full = await _press(CanonRemoteRelease.fullPress, exposure);
         if (full == PtpResponseCode.deviceBusy) {
+          _fullHeld = false;
           return TriggerResult.busy;
         }
-        throw PtpResponseException(CanonEosOperation.remoteReleaseOn, full);
+        if (full != PtpResponseCode.ok) {
+          throw PtpResponseException(CanonEosOperation.remoteReleaseOn, full);
+        }
+      } finally {
+        await _releaseButtons(exposure);
       }
-      await _letGo(CanonRemoteRelease.fullPress, exposure);
-      await _letGo(CanonRemoteRelease.halfPress);
       final started = await capture.started
           .timeout(_quirks.captureStartTimeout + exposure)
           .then((_) => true, onError: (_) => false);
@@ -231,20 +249,36 @@ class CanonRemoteControl implements RemoteControl {
         return TriggerResult.afFailed;
       }
       handedOver = true;
-      capture.ended
+      final watch = capture;
+      watch.ended
           .timeout(exposure + _quirks.captureHoldMargin)
           .then<void>((_) {}, onError: (_) {})
           .whenComplete(() {
-            capture.cancel();
+            watch.cancel();
             release();
           });
       return TriggerResult.fired;
     } finally {
       _triggering = false;
       if (!handedOver) {
-        capture.cancel();
+        capture?.cancel();
         release();
       }
+    }
+  }
+
+  /// Lets go of every button still held, full press first. Best effort: a
+  /// button whose release fails stays marked, for [close] to try again.
+  Future<void> _releaseButtons([Duration exposure = Duration.zero]) async {
+    if (_fullHeld) {
+      await _letGo(
+        CanonRemoteRelease.fullPress,
+        exposure,
+      ).then<void>((_) => _fullHeld = false, onError: (_) {});
+    }
+    if (_halfHeld) {
+      await _letGo(CanonRemoteRelease.halfPress)
+          .then<void>((_) => _halfHeld = false, onError: (_) {});
     }
   }
 
@@ -380,16 +414,19 @@ class CanonRemoteControl implements RemoteControl {
       _open = false;
       _setPollInterval(_idlePollInterval);
     }
+    await _releaseButtons();
     await liveView?.stop();
   }
 }
 
 /// The capture a release caused, as the GetEvent poller reports it.
+/// StorageInfoChanged stands in for the status only on a body that has
+/// sent none.
 class _CaptureWatch {
-  _CaptureWatch(Stream<CanonEvent> events) {
+  _CaptureWatch(Stream<CanonEvent> events, bool Function() sawStatus) {
     _subscription = events.listen((event) {
       switch (event) {
-        case CanonStorageChanged():
+        case CanonStorageChanged() when !sawStatus():
           _complete(_started);
           _complete(_ended);
         case CanonCameraStatusChanged(status: CanonCameraStatus.capturing):
@@ -409,7 +446,7 @@ class _CaptureWatch {
 
   Future<void> get started => _started.future;
 
-  /// StorageInfoChanged, or the camera idle again after the capture.
+  /// The camera idle again after the capture.
   Future<void> get ended => _ended.future;
 
   static void _complete(Completer<void> completer) {
