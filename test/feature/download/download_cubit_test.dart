@@ -344,6 +344,35 @@ void main() {
       expect(cubit.chunkSize, remoteChunkSize);
     });
 
+    test('accepts only what a start may begin', () async {
+      expect(cubit.accepts(DownloadOrigin.remote), isTrue);
+      await pause();
+
+      expect(cubit.accepts(DownloadOrigin.browse), isTrue);
+      expect(cubit.accepts(DownloadOrigin.remote), isFalse);
+    });
+
+    test(
+      'another origin can neither resume nor cancel a paused batch',
+      () async {
+        await pause();
+        final partial = workFiles().single.path;
+
+        await cubit.resume(
+          FakeCameraClient([lone, rawOnly]),
+          origin: DownloadOrigin.remote,
+        );
+        await cubit.cancel(origin: DownloadOrigin.remote);
+
+        expect(cubit.state.status, DownloadStatus.paused);
+        expect(workFiles().single.path, partial);
+
+        await cubit.cancel(origin: DownloadOrigin.browse);
+        expect(cubit.state.status, DownloadStatus.cancelled);
+        expect(workFiles(), isEmpty);
+      },
+    );
+
     test('a resumed remote download keeps its chunk size', () async {
       await pause(origin: DownloadOrigin.remote, chunkSize: remoteChunkSize);
       final reconnected = FakeCameraClient([lone, rawOnly]);
