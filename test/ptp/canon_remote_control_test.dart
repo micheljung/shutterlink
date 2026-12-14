@@ -1,0 +1,830 @@
+import 'dart:typed_data';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shutterlink/ptp/camera_client.dart';
+import 'package:shutterlink/ptp/camera_profile.dart';
+import 'package:shutterlink/ptp/canon/canon_constants.dart';
+import 'package:shutterlink/ptp/canon/canon_eos_profile.dart';
+import 'package:shutterlink/ptp/canon/canon_property_values.dart';
+import 'package:shutterlink/ptp/canon/canon_remote_control.dart';
+import 'package:shutterlink/ptp/profile_registry.dart';
+import 'package:shutterlink/ptp/ptp_camera_client.dart';
+import 'package:shutterlink/ptp/ptp_constants.dart';
+import 'package:shutterlink/ptp/remote_control.dart';
+import 'package:shutterlink/usb/usb_camera_client.dart';
+import 'package:shutterlink/usb/usb_pipe.dart';
+
+import '../fakes/fake_ptp_device.dart';
+import '../fakes/fake_usb_pipe.dart';
+import '../ptpip/fake_camera.dart' show testPollInterval, testResponseTimeout;
+
+const _remoteOperations = [
+  ...FakePtpDevice.defaultOperations,
+  CanonEosOperation.setDevicePropValueEx,
+  CanonEosOperation.remoteReleaseOn,
+  CanonEosOperation.remoteReleaseOff,
+  CanonEosOperation.getViewFinderData,
+  CanonEosOperation.doAf,
+  CanonEosOperation.zoom,
+  CanonEosOperation.zoomPosition,
+  CanonEosOperation.setLiveAfFrame,
+];
+
+const _quirks = CanonEosQuirks(
+  shutterBusyRetry: RetryPolicy(attempts: 3, delay: Duration(milliseconds: 1)),
+  remotePollInterval: Duration(milliseconds: 250),
+  captureStartTimeout: Duration(milliseconds: 400),
+  captureHoldMargin: Duration(milliseconds: 500),
+);
+
+const _deadline = Duration(seconds: 5);
+const _settle = Duration(milliseconds: 150);
+const _tv250 = 0x78;
+const _tv30s = 0x10;
+const _f56 = 0x30;
+const _iso100 = 0x48;
+const _iso200 = 0x50;
+const _isoAuto = 0;
+const _expZero = 0;
+
+const _values = {
+  CanonEosProperty.aeMode: CanonAeMode.manual,
+  CanonEosProperty.shutterSpeed: _tv250,
+  CanonEosProperty.aperture: _f56,
+  CanonEosProperty.iso: _iso100,
+  CanonEosProperty.exposureCompensation: _expZero,
+  CanonEosProperty.whiteBalance: 0,
+  CanonEosProperty.driveMode: 1,
+  CanonEosProperty.afMode: 0,
+};
+
+const _allowed = {
+  CanonEosProperty.shutterSpeed: [0x70, _tv250, 0x80],
+  CanonEosProperty.aperture: [0x28, _f56, 0x38],
+  CanonEosProperty.iso: [_isoAuto, _iso100, _iso200],
+  CanonEosProperty.exposureCompensation: [0xF8, _expZero, 0x08],
+  CanonEosProperty.whiteBalance: [0, 1, 2],
+  CanonEosProperty.driveMode: [0, 1],
+  CanonEosProperty.afMode: [0, 1],
+};
+
+FakePtpDevice _device({
+  List<int> operations = _remoteOperations,
+  Map<int, int> values = _values,
+  Map<int, List<int>> allowed = _allowed,
+}) => FakePtpDevice(
+  supportedOperations: operations,
+  initialDump: canonSettingsDump(values: values, allowed: allowed),
+);
+
+Future<PtpCameraClient> _connect(
+  FakePtpDevice device, {
+  CanonEosQuirks quirks = _quirks,
+}) async {
+  final client = await connectUsb(
+    BulkLink(FakeUsbPipe(device)),
+    registry: ProfileRegistry([CanonEosProfile(quirks: quirks)]),
+    responseTimeout: testResponseTimeout,
+    options: const ProfileOptions(eventPollInterval: testPollInterval),
+  );
+  addTearDown(client.close);
+  return client;
+}
+
+/// Each vendor call as its opcode followed by its parameters.
+List<List<int>> _calls(FakePtpDevice device) => [
+  for (final call in device.vendorCalls) [call.opcode, ...call.params],
+];
+
+int _count(FakePtpDevice device, int opcode) =>
+    device.receivedOpcodes.where((op) => op == opcode).length;
+
+(int, int) _decodeProperty(Uint8List payload) {
+  final view = ByteData.sublistView(payload);
+  return (view.getUint32(4, Endian.little), view.getUint32(8, Endian.little));
+}
+
+void main() {
+  group('capabilities', () {
+    test('a full EOS offers everything, each on its own', () async {
+      final remote = (await _connect(_device())).remoteControl!;
+
+      expect(remote.liveView, isNotNull);
+      expect(remote.canTouchAf, isTrue);
+      expect(remote.zoomLevels, canonZoomLevels);
+      expect(remote.canTrigger, isTrue);
+    });
+
+    test('release only: a trigger but no live view, settings locked', () async {
+      final remote = (await _connect(
+        _device(
+          operations: const [
+            ...FakePtpDevice.defaultOperations,
+            CanonEosOperation.remoteReleaseOn,
+            CanonEosOperation.remoteReleaseOff,
+          ],
+        ),
+      )).remoteControl!;
+
+      expect(remote.liveView, isNull);
+      expect(remote.canTouchAf, isFalse);
+      expect(remote.zoomLevels, isEmpty);
+      expect(remote.canTrigger, isTrue);
+      expect(remote.current(RemoteSetting.iso)!.locked, isTrue);
+      await expectLater(
+        remote.focusAt(NormalizedPoint.center),
+        throwsUnsupportedError,
+      );
+    });
+
+    test(
+      'touch AF through ZoomPosition when SetLiveAfFrame is missing',
+      () async {
+        final remote = (await _connect(
+          _device(
+            operations: const [
+              ...FakePtpDevice.defaultOperations,
+              CanonEosOperation.setDevicePropValueEx,
+              CanonEosOperation.doAf,
+              CanonEosOperation.zoomPosition,
+            ],
+          ),
+        )).remoteControl!;
+
+        expect(remote.canTouchAf, isTrue);
+        await remote.focusAt(NormalizedPoint.center);
+      },
+    );
+
+    test('settings only: no trigger', () async {
+      final remote = (await _connect(
+        _device(
+          operations: const [
+            ...FakePtpDevice.defaultOperations,
+            CanonEosOperation.setDevicePropValueEx,
+          ],
+        ),
+      )).remoteControl!;
+
+      expect(remote.canTrigger, isFalse);
+      expect(remote.current(RemoteSetting.iso)!.locked, isFalse);
+      await expectLater(remote.trigger(), throwsUnsupportedError);
+    });
+
+    test('a camera with neither offers no remote control', () async {
+      final client = await _connect(
+        _device(operations: FakePtpDevice.defaultOperations),
+      );
+      expect(client.remoteControl, isNull);
+    });
+
+    test('a camera without GetEvent offers no remote control', () async {
+      final client = await _connect(
+        _device(
+          operations: _remoteOperations
+              .where((op) => op != CanonEosOperation.getEvent)
+              .toList(),
+        ),
+      );
+      expect(client.remoteControl, isNull);
+    });
+  });
+
+  group('settings', () {
+    test('are complete right after attach', () async {
+      final remote = (await _connect(_device())).remoteControl!;
+
+      expect(remote.settings, RemoteSetting.values);
+      expect(
+        remote.current(RemoteSetting.iso),
+        const RemoteSettingState(
+          setting: RemoteSetting.iso,
+          value: RemoteSettingValue(_iso100, '100'),
+          allowed: [
+            RemoteSettingValue(_isoAuto, 'Auto'),
+            RemoteSettingValue(_iso100, '100'),
+            RemoteSettingValue(_iso200, '200'),
+          ],
+          locked: false,
+        ),
+      );
+      expect(remote.current(RemoteSetting.shutterSpeed)!.value.label, '1/250');
+      expect(remote.current(RemoteSetting.aperture)!.value.label, 'f/5.6');
+      expect(
+        remote
+            .current(RemoteSetting.exposureCompensation)!
+            .allowed
+            .map((v) => v.label),
+        ['-1', '0', '+1'],
+      );
+      expect(
+        remote.current(RemoteSetting.driveMode)!.value.label,
+        'Continuous',
+      );
+    });
+
+    test('a setting the camera did not report is missing', () async {
+      final remote = (await _connect(
+        _device(values: const {CanonEosProperty.iso: _iso100}),
+      )).remoteControl!;
+
+      expect(remote.settings, [RemoteSetting.iso]);
+      expect(remote.current(RemoteSetting.aperture), isNull);
+    });
+
+    test('a mode or a single allowed value locks a setting', () async {
+      final remote = (await _connect(
+        _device(
+          values: {..._values, CanonEosProperty.aeMode: CanonAeMode.program},
+          allowed: {
+            ..._allowed,
+            CanonEosProperty.iso: const [_iso100],
+          },
+        ),
+      )).remoteControl!;
+
+      expect(remote.current(RemoteSetting.shutterSpeed)!.locked, isTrue);
+      expect(remote.current(RemoteSetting.aperture)!.locked, isTrue);
+      expect(remote.current(RemoteSetting.iso)!.locked, isTrue);
+      expect(remote.current(RemoteSetting.afMode)!.locked, isFalse);
+    });
+
+    test('turning the mode dial unlocks Tv', () async {
+      final device = _device(
+        values: {
+          ..._values,
+          CanonEosProperty.aeMode: CanonAeMode.aperturePriority,
+        },
+      );
+      final remote = (await _connect(device)).remoteControl!;
+      expect(remote.current(RemoteSetting.shutterSpeed)!.locked, isTrue);
+      expect(remote.current(RemoteSetting.aperture)!.locked, isFalse);
+      final change = remote.settingChanges.first.timeout(_deadline);
+
+      device.queueEventRecord(
+        propertyChangedRecord(CanonEosProperty.aeMode, CanonAeMode.manual),
+      );
+
+      final state = await change;
+      expect(state.setting, RemoteSetting.shutterSpeed);
+      expect(state.locked, isFalse);
+    });
+
+    test('a new allowed list shows as a change', () async {
+      final device = _device();
+      final remote = (await _connect(device)).remoteControl!;
+      final change = remote.settingChanges.first.timeout(_deadline);
+
+      device.queueEventRecord(
+        allowedValuesRecord(CanonEosProperty.iso, 3, const [_iso100]),
+      );
+
+      final state = await change;
+      expect(state.setting, RemoteSetting.iso);
+      expect(state.locked, isTrue);
+    });
+
+    test('set sends SetDevicePropValueEx and the echo arrives', () async {
+      final device = _device()..echoCanonProperties = true;
+      final remote = (await _connect(device)).remoteControl!;
+      final change = remote.settingChanges.first.timeout(_deadline);
+
+      await remote.set(RemoteSetting.iso, _iso200);
+
+      expect(device.canonPropertyPayloads.map(_decodeProperty), [
+        (CanonEosProperty.iso, _iso200),
+      ]);
+      final state = await change;
+      expect(state.value, const RemoteSettingValue(_iso200, '200'));
+      expect(remote.current(RemoteSetting.iso)!.value.raw, _iso200);
+    });
+
+    test('set asks a busy camera again', () async {
+      final device = _device()..setCanonPropertyBusyResponses = 2;
+      final remote = (await _connect(device)).remoteControl!;
+
+      await remote.set(RemoteSetting.iso, _iso200);
+
+      expect(_count(device, CanonEosOperation.setDevicePropValueEx), 3);
+      expect(device.canonProperties[CanonEosProperty.iso], _iso200);
+    });
+
+    test('set gives up on a camera that stays busy', () async {
+      final device = _device()..setCanonPropertyBusyResponses = 5;
+      final remote = (await _connect(device)).remoteControl!;
+
+      await expectLater(
+        remote.set(RemoteSetting.iso, _iso200),
+        throwsA(
+          isA<PtpResponseException>().having(
+            (e) => e.responseCode,
+            'responseCode',
+            PtpResponseCode.deviceBusy,
+          ),
+        ),
+      );
+      expect(
+        _count(device, CanonEosOperation.setDevicePropValueEx),
+        _quirks.shutterBusyRetry.attempts,
+      );
+    });
+
+    test('set refuses a locked setting and a value not allowed', () async {
+      final device = _device(
+        values: {..._values, CanonEosProperty.aeMode: CanonAeMode.program},
+      );
+      final remote = (await _connect(device)).remoteControl!;
+
+      await expectLater(
+        remote.set(RemoteSetting.shutterSpeed, 0x80),
+        throwsStateError,
+      );
+      await expectLater(
+        remote.set(RemoteSetting.iso, 0x99),
+        throwsArgumentError,
+      );
+      expect(device.canonPropertyPayloads, isEmpty);
+    });
+  });
+
+  group('poll interval', () {
+    void run(
+      void Function(FakeAsync async, FakePtpDevice device, RemoteControl remote)
+      body,
+    ) {
+      fakeAsync((async) {
+        final device = _device();
+        late PtpCameraClient client;
+        connectUsb(
+          BulkLink(FakeUsbPipe(device)),
+          registry: ProfileRegistry([const CanonEosProfile()]),
+          responseTimeout: testResponseTimeout,
+        ).then((c) => client = c);
+        // Just past an idle poll, so the next one is a second away.
+        async.elapse(
+          ProfileOptions.defaultEventPollInterval +
+              const Duration(milliseconds: 100),
+        );
+        body(async, device, client.remoteControl!);
+        client.close();
+        async.elapse(_deadline);
+      });
+    }
+
+    test('a body change reaches settingChanges within one poll', () {
+      run((async, device, remote) {
+        final changes = <RemoteSettingState>[];
+        remote.settingChanges.listen(changes.add);
+        remote.open();
+        async.elapse(const CanonEosQuirks().remotePollInterval);
+        expect(changes, isEmpty);
+
+        device.queueEventRecord(
+          propertyChangedRecord(CanonEosProperty.iso, _iso200),
+        );
+        async.elapse(const CanonEosQuirks().remotePollInterval);
+
+        expect(changes.map((s) => s.value.raw), [_iso200]);
+      });
+    });
+
+    test('open polls faster and close restores the idle interval', () {
+      run((async, device, remote) {
+        int polls(Duration window) {
+          final before = _count(device, CanonEosOperation.getEvent);
+          async.elapse(window);
+          return _count(device, CanonEosOperation.getEvent) - before;
+        }
+
+        const window = Duration(seconds: 7);
+        final idle =
+            window.inMilliseconds ~/
+            ProfileOptions.defaultEventPollInterval.inMilliseconds;
+        final fast =
+            window.inMilliseconds ~/
+            const CanonEosQuirks().remotePollInterval.inMilliseconds;
+        expect(polls(window), idle);
+
+        remote
+          ..open()
+          ..open();
+        expect(polls(window), fast);
+
+        remote
+          ..close()
+          ..close();
+        async.elapse(ProfileOptions.defaultEventPollInterval);
+        expect(polls(window), idle);
+      });
+    });
+  });
+
+  group('trigger', () {
+    test('half press, full press, released; a shot counts', () async {
+      final device = _device();
+      final remote = (await _connect(device)).remoteControl!;
+      final started = remote.captureStarted.first.timeout(_deadline);
+
+      expect(await remote.trigger(), TriggerResult.fired);
+      await started;
+
+      expect(_calls(device), [
+        [
+          CanonEosOperation.remoteReleaseOn,
+          CanonRemoteRelease.halfPress,
+          CanonRemoteRelease.withAutofocus,
+        ],
+        [
+          CanonEosOperation.remoteReleaseOn,
+          CanonRemoteRelease.fullPress,
+          CanonRemoteRelease.withAutofocus,
+        ],
+        [CanonEosOperation.remoteReleaseOff, CanonRemoteRelease.fullPress],
+        [CanonEosOperation.remoteReleaseOff, CanonRemoteRelease.halfPress],
+      ]);
+    });
+
+    test('a release without any capture is an AF failure', () async {
+      final device = _device()..failedAutofocusReleases = 1;
+      final remote = (await _connect(device)).remoteControl!;
+      final liveView = remote.liveView! as CanonLiveView;
+
+      expect(await remote.trigger(), TriggerResult.afFailed);
+      expect(liveView.isHeld, isFalse);
+      expect(
+        device.vendorCalls.last.opcode,
+        CanonEosOperation.remoteReleaseOff,
+      );
+    });
+
+    test(
+      'a refused half press is an AF failure, without a full press',
+      () async {
+        final device = _device()..halfPressFailureCode = 0xA008;
+        final remote = (await _connect(device)).remoteControl!;
+
+        expect(await remote.trigger(), TriggerResult.afFailed);
+        expect(_calls(device), [
+          [
+            CanonEosOperation.remoteReleaseOn,
+            CanonRemoteRelease.halfPress,
+            CanonRemoteRelease.withAutofocus,
+          ],
+          [CanonEosOperation.remoteReleaseOff, CanonRemoteRelease.halfPress],
+        ]);
+      },
+    );
+
+    test('a camera that stays busy reports busy', () async {
+      final device = _device()..remoteReleaseOnBusyResponses = 10;
+      final remote = (await _connect(device)).remoteControl!;
+
+      expect(await remote.trigger(), TriggerResult.busy);
+      expect(
+        device.receivedOpcodes.where(
+          (op) => op == CanonEosOperation.remoteReleaseOn,
+        ),
+        hasLength(_quirks.shutterBusyRetry.attempts),
+      );
+      expect(_count(device, CanonEosOperation.remoteReleaseOff), 0);
+    });
+
+    test('a busy camera is asked again', () async {
+      final device = _device()..remoteReleaseOnBusyResponses = 2;
+      final remote = (await _connect(device)).remoteControl!;
+
+      expect(await remote.trigger(), TriggerResult.fired);
+    });
+
+    test('a refused full press lets go of the half press and throws', () async {
+      final device = _device()..fullPressFailureCode = 0xA008;
+      final remote = (await _connect(device)).remoteControl!;
+
+      await expectLater(
+        remote.trigger(),
+        throwsA(
+          isA<PtpResponseException>().having(
+            (e) => e.responseCode,
+            'responseCode',
+            0xA008,
+          ),
+        ),
+      );
+      expect(_calls(device).last, [
+        CanonEosOperation.remoteReleaseOff,
+        CanonRemoteRelease.halfPress,
+      ]);
+    });
+
+    test('a busy full press lets go of the half press', () async {
+      final device = _device()
+        ..fullPressFailureCode = PtpResponseCode.deviceBusy;
+      final remote = (await _connect(device)).remoteControl!;
+
+      expect(await remote.trigger(), TriggerResult.busy);
+      expect(_calls(device).last, [
+        CanonEosOperation.remoteReleaseOff,
+        CanonRemoteRelease.halfPress,
+      ]);
+    });
+
+    test('a second trigger while one runs is busy', () async {
+      final device = _device();
+      final remote = (await _connect(device)).remoteControl!;
+
+      final first = remote.trigger();
+      expect(await remote.trigger(), TriggerResult.busy);
+      expect(await first, TriggerResult.fired);
+    });
+
+    test('a long exposure still counts and fires', () async {
+      final device = _device(
+        values: {..._values, CanonEosProperty.shutterSpeed: _tv30s},
+      );
+      final remote = (await _connect(device)).remoteControl!;
+
+      expect(await remote.trigger(), TriggerResult.fired);
+    });
+
+    test('captureStarted reports a shot taken on the body', () async {
+      final device = _device();
+      final remote = (await _connect(device)).remoteControl!;
+      final started = remote.captureStarted.first.timeout(_deadline);
+
+      device.queueEventRecord(cameraStatusRecord(CanonCameraStatus.capturing));
+
+      await started;
+    });
+  });
+
+  group('capture hold', () {
+    late FakePtpDevice device;
+    late RemoteControl remote;
+    late CanonLiveView liveView;
+
+    Future<void> startLiveView(CanonEosQuirks quirks) async {
+      device = _device();
+      device.liveViewFrames.addAll([
+        for (var i = 0; i < 100000; i++) patternBytes(16, seed: i),
+      ]);
+      remote = (await _connect(device, quirks: quirks)).remoteControl!;
+      liveView = remote.liveView! as CanonLiveView;
+      liveView.frames.listen(null);
+      await liveView.start();
+      await liveView.frames.first.timeout(_deadline);
+    }
+
+    int frameRequests() => _count(device, CanonEosOperation.getViewFinderData);
+
+    Future<bool> framesFlow() async {
+      final before = frameRequests();
+      await Future<void>.delayed(_settle);
+      return frameRequests() > before + 1;
+    }
+
+    test('frames resume only when every hold is released', () async {
+      const exposure = Duration(milliseconds: 900);
+      await startLiveView(
+        const CanonEosQuirks(
+          shutterBusyRetry: RetryPolicy(
+            attempts: 3,
+            delay: Duration(milliseconds: 1),
+          ),
+          captureStartTimeout: Duration(milliseconds: 400),
+          captureHoldMargin: Duration(seconds: 5),
+        ),
+      );
+      device.exposureTime = exposure;
+      final other = liveView.hold();
+
+      expect(await remote.trigger(), TriggerResult.fired);
+      other();
+      other();
+
+      expect(liveView.isHeld, isTrue);
+      expect(await framesFlow(), isFalse);
+      await Future<void>.delayed(exposure);
+      expect(liveView.isHeld, isFalse);
+      expect(await framesFlow(), isTrue);
+    });
+
+    test('the hold ends after the exposure plus a margin at most', () async {
+      await startLiveView(_quirks);
+      device.exposureTime = const Duration(seconds: 30);
+
+      expect(await remote.trigger(), TriggerResult.fired);
+      expect(liveView.isHeld, isTrue);
+      await Future<void>.delayed(
+        _quirks.captureHoldMargin + const Duration(milliseconds: 100),
+      );
+      expect(liveView.isHeld, isFalse);
+      expect(await framesFlow(), isTrue);
+    });
+
+    test('without StorageInfoChanged the hold ends when idle', () async {
+      await startLiveView(
+        const CanonEosQuirks(
+          shutterBusyRetry: RetryPolicy(
+            attempts: 3,
+            delay: Duration(milliseconds: 1),
+          ),
+          captureStartTimeout: Duration(milliseconds: 400),
+          captureHoldMargin: Duration(seconds: 5),
+        ),
+      );
+      device.captureSendsStorageChanged = false;
+
+      expect(await remote.trigger(), TriggerResult.fired);
+      expect(liveView.isHeld, isTrue);
+      await Future<void>.delayed(
+        device.captureObjectDelay + device.captureIdleDelay + _settle,
+      );
+      expect(liveView.isHeld, isFalse);
+    });
+
+    test('a failed trigger releases its hold at once', () async {
+      await startLiveView(_quirks);
+      device.halfPressFailureCode = 0xA008;
+
+      expect(await remote.trigger(), TriggerResult.afFailed);
+      expect(liveView.isHeld, isFalse);
+    });
+  });
+
+  group('live view', () {
+    test('start and stop are idempotent and restartable', () async {
+      final device = _device();
+      final liveView = (await _connect(device)).remoteControl!.liveView!;
+      final frame = patternBytes(32);
+      device.liveViewFrames.add(frame);
+      final first = liveView.frames.first.timeout(_deadline);
+
+      await Future.wait([liveView.start(), liveView.start()]);
+      expect(await first, frame);
+      await liveView.stop();
+      await liveView.stop();
+
+      expect(
+        device.canonProperties[CanonEosProperty.evfMode],
+        CanonEvfMode.off,
+      );
+      expect(
+        device.canonProperties[CanonEosProperty.evfOutputDevice],
+        CanonEvfOutput.tft,
+      );
+
+      final second = patternBytes(32, seed: 2);
+      device.liveViewFrames.add(second);
+      final next = liveView.frames.first.timeout(_deadline);
+      await liveView.start();
+      expect(await next, second);
+    });
+
+    test('a refused start throws and can be tried again', () async {
+      final device = _device();
+      final liveView = (await _connect(device)).remoteControl!.liveView!;
+      device.responseOverrides[CanonEosOperation.setDevicePropValueEx] =
+          PtpResponseCode.generalError;
+
+      await expectLater(liveView.start(), throwsA(isA<PtpResponseException>()));
+
+      device.responseOverrides.clear();
+      await liveView.start();
+      expect(device.canonProperties[CanonEosProperty.evfMode], CanonEvfMode.on);
+    });
+
+    test('an error arrives on frames and live view can start again', () async {
+      final device = _device();
+      final liveView = (await _connect(device)).remoteControl!.liveView!;
+      final error = liveView.frames.first.timeout(_deadline);
+      await liveView.start();
+
+      device.viewFinderCodes.add(PtpResponseCode.generalError);
+
+      await expectLater(error, throwsA(isA<PtpResponseException>()));
+      await Future<void>.delayed(_settle);
+      device.liveViewFrames.add(patternBytes(8));
+      final frame = liveView.frames.first.timeout(_deadline);
+      await liveView.start();
+      expect(await frame, hasLength(8));
+    });
+
+    test('an fps cap spaces the frames', () async {
+      const fps = 10.0;
+      final device = _device();
+      final liveView = (await _connect(device)).remoteControl!.liveView!;
+      device.liveViewFrames.addAll([
+        for (var i = 0; i < 3; i++) patternBytes(8),
+      ]);
+      liveView.fpsCap = fps;
+      expect(liveView.fpsCap, fps);
+      final clock = Stopwatch()..start();
+      final arrivals = <Duration>[];
+      final done = liveView.frames
+          .take(3)
+          .forEach((_) => arrivals.add(clock.elapsed));
+
+      await liveView.start();
+      liveView.fpsCap = fps;
+      await done.timeout(_deadline);
+
+      const interval = Duration(milliseconds: 95);
+      expect(arrivals[2] - arrivals[1], greaterThanOrEqualTo(interval));
+      liveView.fpsCap = null;
+    });
+
+    test('close leaves live view', () async {
+      final device = _device();
+      final remote = (await _connect(device)).remoteControl!;
+      await remote.open();
+      remote.liveView!.frames.listen(null);
+      await remote.liveView!.start();
+
+      await remote.close();
+
+      expect(
+        device.canonProperties[CanonEosProperty.evfMode],
+        CanonEvfMode.off,
+      );
+    });
+
+    test('closing the client leaves live view', () async {
+      final device = _device();
+      final client = await _connect(device);
+      client.remoteControl!.liveView!.frames.listen(null);
+      await client.remoteControl!.liveView!.start();
+
+      await client.close();
+
+      expect(
+        device.canonProperties[CanonEosProperty.evfMode],
+        CanonEvfMode.off,
+      );
+      expect(
+        device.canonProperties[CanonEosProperty.evfOutputDevice],
+        CanonEvfOutput.tft,
+      );
+    });
+  });
+
+  group('touch AF and zoom', () {
+    test(
+      'focusAt moves the AF frame in sensor coordinates, then focuses',
+      () async {
+        final device = _device();
+        final remote = (await _connect(device)).remoteControl!;
+
+        await remote.focusAt(const NormalizedPoint(0.25, 0.5));
+
+        final (width, height) = (
+          canonEosRLiveViewSpace.width,
+          canonEosRLiveViewSpace.height,
+        );
+        expect(device.vendorCalls.map((call) => call.opcode), [
+          CanonEosOperation.setLiveAfFrame,
+          CanonEosOperation.doAf,
+        ]);
+        final frame = ByteData.sublistView(device.vendorCalls.first.dataOut!);
+        expect(frame.getUint32(0, Endian.little), width ~/ 4);
+        expect(frame.getUint32(4, Endian.little), height ~/ 2);
+      },
+    );
+
+    test('a refused AF frame falls back to ZoomPosition', () async {
+      final device = _device()
+        ..responseOverrides[CanonEosOperation.setLiveAfFrame] =
+            PtpResponseCode.generalError;
+      final remote = (await _connect(device)).remoteControl!;
+
+      await remote.focusAt(const NormalizedPoint(1, 0));
+
+      expect(_calls(device), [
+        [CanonEosOperation.zoomPosition, canonEosRLiveViewSpace.width, 0],
+        [CanonEosOperation.doAf],
+      ]);
+    });
+
+    test('zoom moves to the point, then magnifies', () async {
+      final device = _device();
+      final remote = (await _connect(device)).remoteControl!;
+
+      await remote.zoom(10, const NormalizedPoint(0.5, 0.5));
+      await remote.zoom(1, NormalizedPoint.center);
+
+      expect(_calls(device), [
+        [
+          CanonEosOperation.zoomPosition,
+          canonEosRLiveViewSpace.width ~/ 2,
+          canonEosRLiveViewSpace.height ~/ 2,
+        ],
+        [CanonEosOperation.zoom, 10],
+        [CanonEosOperation.zoom, 1],
+      ]);
+      await expectLater(
+        remote.zoom(3, NormalizedPoint.center),
+        throwsArgumentError,
+      );
+    });
+  });
+}

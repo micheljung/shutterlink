@@ -6,10 +6,10 @@ import '../camera_profile.dart';
 import '../dataset.dart';
 import '../ptp_constants.dart';
 import '../ptp_session.dart';
-import '../remote_control.dart';
 import '../shutter_control.dart';
 import 'canon_constants.dart';
 import 'canon_events.dart';
+import 'canon_remote_control.dart';
 
 const _canonVendorExtensionId = 0x0B;
 const _canonRawExtensions = ['.CR3', '.CR2', '.CRW'];
@@ -32,6 +32,11 @@ class CanonEosQuirks {
       delay: Duration(milliseconds: 200),
     ),
     this.releaseRetryDelay = const Duration(milliseconds: 100),
+    this.remotePollInterval = const Duration(milliseconds: 350),
+    this.captureStartTimeout = const Duration(seconds: 3),
+    this.captureHoldMargin = const Duration(seconds: 5),
+    this.liveViewOutput = CanonEvfOutput.pc,
+    this.liveViewSpace = canonEosRLiveViewSpace,
   });
 
   /// The EOS answers busy while it updates its catalog after a removal.
@@ -43,7 +48,28 @@ class CanonEosQuirks {
 
   /// The wait before a refused button release is sent again.
   final Duration releaseRetryDelay;
+
+  /// The GetEvent interval while the remote is open, within 250-500 ms.
+  /// On the EOS R over USB a setting echoed after about this long and 350
+  /// ms cost 7 fps of live view, 250 ms cost 11.5.
+  final Duration remotePollInterval;
+
+  /// How long after the release, beyond the exposure, a capture must show
+  /// before the shot counts as failed autofocus.
+  final Duration captureStartTimeout;
+
+  /// How long past the exposure the trigger holds live view at most.
+  final Duration captureHoldMargin;
+
+  /// The EVF output (0xD1B0) while live view runs.
+  final int liveViewOutput;
+
+  /// The coordinates SetLiveAfFrame and ZoomPosition take.
+  final ({int width, int height}) liveViewSpace;
 }
+
+/// The sensor coordinates of the EOS R.
+const canonEosRLiveViewSpace = (width: 6720, height: 4480);
 
 class CanonEosProfile implements CameraProfile {
   const CanonEosProfile({
@@ -97,14 +123,15 @@ class CanonEosProfile implements CameraProfile {
         busyRetry: chosen.shutterBusyRetry,
         releaseRetryDelay: chosen.releaseRetryDelay,
       ),
+      options.eventPollInterval,
     );
     if (supported.contains(CanonEosOperation.getEvent)) {
       final initialEvents = (await session.execute(CanonEosOperation.getEvent))
           .data;
       options.onEventData?.call(initialEvents);
       connection
-        .._noteClock(parseCanonEvents(initialEvents))
-        .._startPolling(options.eventPollInterval);
+        .._note(parseCanonEvents(initialEvents))
+        .._startPolling();
     }
     return connection;
   }
@@ -118,8 +145,16 @@ class _CanonEosConnection implements ProfileConnection {
     this._quirks,
     this._onEventData,
     this.shutter,
+    this._idlePollInterval,
   ) {
     _session.disconnected.then((_) => _stop());
+    remoteControl = CanonRemoteControl.from(
+      _session,
+      _supported,
+      _quirks,
+      setPollInterval: _setPollInterval,
+      idlePollInterval: _idlePollInterval,
+    );
   }
 
   @override
@@ -129,15 +164,18 @@ class _CanonEosConnection implements ProfileConnection {
   final CanonEosShutter? shutter;
 
   @override
-  RemoteControl? get remoteControl => null;
+  late final CanonRemoteControl? remoteControl;
 
   final PtpSession _session;
   final Set<int> _supported;
   final CanonEosQuirks _quirks;
   final void Function(Uint8List data)? _onEventData;
   final _events = StreamController<ProfileEvent>();
+  final Duration _idlePollInterval;
+  late Duration _pollInterval = _idlePollInterval;
   Timer? _pollTimer;
   bool _pollInFlight = false;
+  bool _stopped = false;
 
   /// The last camera-time property and when it arrived.
   ({int seconds, Stopwatch age})? _clock;
@@ -145,11 +183,25 @@ class _CanonEosConnection implements ProfileConnection {
   @override
   Stream<ProfileEvent> get events => _events.stream;
 
-  void _startPolling(Duration interval) {
-    _pollTimer = Timer.periodic(interval, (_) => _poll());
+  void _startPolling() {
+    if (!_stopped) {
+      _pollTimer = Timer.periodic(_pollInterval, (_) => _poll());
+    }
+  }
+
+  /// Restarts the poller at [interval] if it runs; the guard against
+  /// overlapping polls stays.
+  void _setPollInterval(Duration interval) {
+    _pollInterval = interval;
+    final timer = _pollTimer;
+    if (timer != null && timer.isActive) {
+      timer.cancel();
+      _startPolling();
+    }
   }
 
   void _stop() {
+    _stopped = true;
     _pollTimer?.cancel();
     if (!_events.isClosed) {
       _events.close();
@@ -165,7 +217,7 @@ class _CanonEosConnection implements ProfileConnection {
       final result = await _session.execute(CanonEosOperation.getEvent);
       _onEventData?.call(result.data);
       final events = parseCanonEvents(result.data);
-      _noteClock(events);
+      _note(events);
       for (final event in events) {
         final forwarded = switch (event) {
           CanonObjectAdded(:final format)
@@ -175,7 +227,9 @@ class _CanonEosConnection implements ProfileConnection {
           CanonTransferRequested(:final handle) => ObjectAdded(handle),
           CanonObjectRemoved(:final handle) => ObjectRemoved(handle),
           CanonStorageChanged() => const StorageChanged(),
-          CanonPropertyChanged() || CanonAllowedValues() => null,
+          CanonPropertyChanged() ||
+          CanonAllowedValues() ||
+          CanonCameraStatusChanged() => null,
         };
         if (forwarded != null && !_events.isClosed) {
           _events.add(forwarded);
@@ -190,7 +244,8 @@ class _CanonEosConnection implements ProfileConnection {
     }
   }
 
-  void _noteClock(List<CanonEvent> events) {
+  void _note(List<CanonEvent> events) {
+    remoteControl?.noteEvents(events);
     for (final event in events) {
       if (event case CanonPropertyChanged(
         property: CanonEosProperty.cameraTime,
@@ -245,8 +300,8 @@ class _CanonEosConnection implements ProfileConnection {
   @override
   ReconnectPolicy get reconnectPolicy => _canonReconnectPolicy;
 
-  /// Lets go of a button the shutter still holds, then hands the camera back
-  /// in remote mode, as on connect. Both are best effort.
+  /// Lets go of a button the shutter still holds, leaves live view, then
+  /// hands the camera back in remote mode, as on connect. All best effort.
   @override
   Future<void> detach() async {
     _stop();
@@ -258,6 +313,11 @@ class _CanonEosConnection implements ProfileConnection {
           .timeout(_session.responseTimeout + _remoteModeExitTimeout)
           .then<void>((_) => shutter._held = false, onError: (_) {});
     }
+    // Enough for the frame in flight and both live view restores.
+    await remoteControl
+        ?.close()
+        .timeout(_session.responseTimeout * 3 + _remoteModeExitTimeout)
+        .then<void>((_) {}, onError: (_) {});
     if (!_supported.contains(CanonEosOperation.setRemoteMode)) {
       return;
     }

@@ -63,7 +63,7 @@ String describeCanonRecord(CanonEventRecord record) {
     CanonObjectRemoved(:final handle) =>
       '$type ObjectRemoved handle ${hex(handle)}',
     CanonStorageChanged() => '$type StorageInfoChanged',
-    null =>
+    CanonCameraStatusChanged() || null =>
       '$type size ${record.bytes.length}: '
           '${_inlineBytes(Uint8List.sublistView(record.bytes, canonEventHeaderSize))}',
   };
@@ -400,14 +400,6 @@ List<(int opcode, List<int> params)> canonReleaseSequence(
 /// A normalized point in a coordinate space of [space].
 ({int x, int y}) scalePoint(ProbePoint point, ProbeSize space) =>
     (x: (point.x * space.width).round(), y: (point.y * space.height).round());
-
-/// The SetLiveAfFrame data-out: `u32 x, u32 y`.
-Uint8List canonAfFramePayload(int x, int y) {
-  final payload = ByteData(2 * _u32Size)
-    ..setUint32(0, x, Endian.little)
-    ..setUint32(_u32Size, y, Endian.little);
-  return payload.buffer.asUint8List();
-}
 
 typedef DiffRun = ({List<int> handles, int transactions, Duration took});
 

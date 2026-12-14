@@ -40,8 +40,8 @@ abstract final class CanonEosEvent {
   static const propValueChanged = 0xC189;
   static const availListChanged = 0xC18A;
 
-  /// libgphoto2's CameraStatusChanged; whether the EOS R sends it as a record
-  /// type is unconfirmed.
+  /// CameraStatusChanged: 1 about 250-480 ms after a release on the EOS R,
+  /// 0 once the shot is saved.
   static const cameraStatusChanged = 0xC18B;
 }
 

@@ -28,6 +28,7 @@ const _transferNameOffset = 0x1C;
 const _u32Size = 4;
 const _canonPropertyPayloadSize = 3 * _u32Size;
 const _viewFinderRecordHeaderSize = 2 * _u32Size;
+const _canonEnumDataType = 3;
 
 /// A GetViewFinderData record type that is not a JPEG, such as the EVF
 /// info block a real body sends next to the frame.
@@ -171,6 +172,18 @@ Uint8List allowedValuesRecord(
   }
   return record.buffer.asUint8List();
 }
+
+/// An initial GetEvent dump with property [values] and [allowed] lists, as
+/// the EOS R sends its settings on connect.
+Uint8List canonSettingsDump({
+  Map<int, int> values = const {},
+  Map<int, List<int>> allowed = const {},
+}) => Uint8List.fromList([
+  for (final MapEntry(key: property, :value) in values.entries)
+    ...propertyChangedRecord(property, value),
+  for (final MapEntry(key: property, value: list) in allowed.entries)
+    ...allowedValuesRecord(property, _canonEnumDataType, list),
+]);
 
 /// A record whose size is below the header, which ends a Canon event batch.
 Uint8List malformedEventRecord() {
@@ -409,6 +422,31 @@ class FakePtpDevice {
   /// RemoteReleaseOn calls refused because a capture was still running.
   int busyRefusals = 0;
 
+  /// The files a shot writes, in the order they appear: one handle each.
+  List<int> captureFormats = const [PtpObjectFormat.exifJpeg];
+
+  /// Shots land in a new 101CANON folder instead of 100CANON.
+  bool captureIntoNewFolder = false;
+
+  /// How long after the release StorageInfoChanged comes and the files are
+  /// written, as with a long shutter speed. Zero queues it with the start.
+  Duration exposureTime = Duration.zero;
+
+  /// RemoteReleaseOn(half press) answers this instead of OK, as some bodies
+  /// do when autofocus fails.
+  int? halfPressFailureCode;
+
+  /// RemoteReleaseOn(full press) answers this instead of OK.
+  int? fullPressFailureCode;
+
+  /// Whether a shot sends StorageInfoChanged, as the EOS R does.
+  bool captureSendsStorageChanged = true;
+
+  /// SetDevicePropValueEx answers DeviceBusy this many times first.
+  int setCanonPropertyBusyResponses = 0;
+
+  static const newFolderHandle = 0x12;
+
   void addObject(FakeObject object, {bool sixtyFourBit = false}) {
     objects.add(object);
     queueEventRecord(objectAddedRecord(object, sixtyFourBit: sixtyFourBit));
@@ -536,6 +574,15 @@ class FakePtpDevice {
           busyRefusals++;
           return const FakePtpReply(PtpResponseCode.deviceBusy);
         }
+        final pressFailure = switch (p.firstOrNull) {
+          CanonRemoteRelease.halfPress => halfPressFailureCode,
+          CanonRemoteRelease.fullPress => fullPressFailureCode,
+          _ => null,
+        };
+        if (opcode == CanonEosOperation.remoteReleaseOn &&
+            pressFailure != null) {
+          return FakePtpReply(pressFailure);
+        }
         if (opcode == CanonEosOperation.remoteReleaseOn &&
             p.firstOrNull == CanonRemoteRelease.fullPress) {
           _capture();
@@ -568,38 +615,76 @@ class FakePtpDevice {
   }
 
   /// A shot as the EOS R reports it: capture started with
-  /// StorageInfoChanged at once, the new object later, then idle. The camera
-  /// refuses another release until then.
+  /// StorageInfoChanged (after [exposureTime]), the new objects later, then
+  /// idle. The camera refuses another release until then.
   void _capture() {
     if (failedAutofocusReleases > 0) {
       failedAutofocusReleases--;
       return;
     }
-    final handle = _firstCapturedHandle + _capturedCount++;
+    final handles = [
+      for (final _ in captureFormats) _firstCapturedHandle + _capturedCount++,
+    ];
     _capturing = true;
     queueEventRecord(cameraStatusRecord(CanonCameraStatus.capturing));
-    queueEventRecord(storageChangedRecord(fakeStorageId));
-    Timer(captureObjectDelay, () {
-      addObject(
-        FakeObject(
-          handle: handle,
-          format: PtpObjectFormat.exifJpeg,
-          filename: 'IMG_${handle.toString().padLeft(4, '0')}.JPG',
-          parent: folderHandle,
-          content: patternBytes(jpegSize, seed: handle),
-          thumbnail: patternBytes(100, seed: handle),
-        ),
-      );
+    void storageChanged() {
+      if (captureSendsStorageChanged) {
+        queueEventRecord(storageChangedRecord(fakeStorageId));
+      }
+    }
+
+    if (exposureTime == Duration.zero) {
+      storageChanged();
+    } else {
+      Timer(exposureTime, storageChanged);
+    }
+    Timer(exposureTime + captureObjectDelay, () {
+      final parent = captureIntoNewFolder ? _newFolder() : folderHandle;
+      for (final (i, format) in captureFormats.indexed) {
+        final handle = handles[i];
+        final raw = format != PtpObjectFormat.exifJpeg;
+        addObject(
+          FakeObject(
+            handle: handle,
+            format: format,
+            filename:
+                'IMG_${handles.first.toString().padLeft(4, '0')}'
+                '.${raw ? 'CR3' : 'JPG'}',
+            parent: parent,
+            content: patternBytes(raw ? rawSize : jpegSize, seed: handle),
+            thumbnail: patternBytes(100, seed: handle),
+          ),
+        );
+      }
     });
-    Timer(captureObjectDelay + captureIdleDelay, () {
+    Timer(exposureTime + captureObjectDelay + captureIdleDelay, () {
       _capturing = false;
       queueEventRecord(cameraStatusRecord(CanonCameraStatus.idle));
     });
   }
 
+  /// The 101CANON folder, created on first use.
+  int _newFolder() {
+    if (!objects.any((o) => o.handle == newFolderHandle)) {
+      addObject(
+        FakeObject(
+          handle: newFolderHandle,
+          format: PtpObjectFormat.association,
+          filename: '101CANON',
+          parent: dcimHandle,
+        ),
+      );
+    }
+    return newFolderHandle;
+  }
+
   FakePtpReply _setCanonProperty(Uint8List? dataOut) {
     if (dataOut == null || dataOut.length != _canonPropertyPayloadSize) {
       return const FakePtpReply(PtpResponseCode.generalError);
+    }
+    if (setCanonPropertyBusyResponses > 0) {
+      setCanonPropertyBusyResponses--;
+      return const FakePtpReply(PtpResponseCode.deviceBusy);
     }
     canonPropertyPayloads.add(dataOut);
     final view = ByteData.sublistView(dataOut);

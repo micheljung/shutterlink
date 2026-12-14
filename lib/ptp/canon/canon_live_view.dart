@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import '../ptp_constants.dart';
 import '../ptp_session.dart';
 import '../ptp_transport.dart';
+import '../remote_control.dart';
 import 'canon_constants.dart';
 
 /// The first wait after the camera had no frame; it doubles up to
@@ -52,6 +53,14 @@ Uint8List canonPropertyPayload(int property, int value) {
   return payload.buffer.asUint8List();
 }
 
+/// The SetLiveAfFrame data-out: `u32 x, u32 y`.
+Uint8List canonAfFramePayload(int x, int y) {
+  final payload = ByteData(2 * _u32Size)
+    ..setUint32(0, x, Endian.little)
+    ..setUint32(_u32Size, y, Endian.little);
+  return payload.buffer.asUint8List();
+}
+
 /// Canon EOS live view on a [PtpSession]: [start] sends the viewfinder to
 /// the host, then frames are fetched one GetViewFinderData at a time until
 /// [stop] is called or [frames] is cancelled. Stopping hands the viewfinder
@@ -59,12 +68,14 @@ Uint8List canonPropertyPayload(int property, int value) {
 /// live view.
 ///
 /// Requests share the session's queue with every other command, so the
-/// event poller and downloads interleave with frames.
+/// event poller and downloads interleave with frames. While [holds] is held
+/// no new frame is requested.
 class CanonLiveViewLoop {
   CanonLiveViewLoop(
     this._session, {
     this.output = CanonEvfOutput.pc,
     this.minFrameInterval,
+    this.holds,
   });
 
   final PtpSession _session;
@@ -73,14 +84,17 @@ class CanonLiveViewLoop {
   final int output;
 
   /// The shortest time between two frames; null fetches as fast as the
-  /// camera answers.
-  final Duration? minFrameInterval;
+  /// camera answers. A change applies from the next frame.
+  Duration? minFrameInterval;
+
+  final LiveViewHolds? holds;
 
   late final _frames = StreamController<Uint8List>(onCancel: stop);
   Future<void>? _startup;
   Future<void>? _loop;
   Future<void>? _stopped;
   bool _stopping = false;
+  final _stopSignal = Completer<void>();
   int _notReadyCount = 0;
   int _busyCount = 0;
   int _errorCount = 0;
@@ -130,6 +144,7 @@ class CanonLiveViewLoop {
 
   Future<void> _shutdown() async {
     _stopping = true;
+    _stopSignal.complete();
     final startup = _startup;
     if (startup != null) {
       await startup.then<void>((_) {}, onError: (_) {});
@@ -161,6 +176,11 @@ class CanonLiveViewLoop {
     }
 
     while (!_stopping) {
+      final holds = this.holds;
+      if (holds != null && holds.isHeld) {
+        await Future.any([holds.released, _stopSignal.future]);
+        continue;
+      }
       final cap = minFrameInterval;
       if (cap != null && sinceFrame.isRunning && sinceFrame.elapsed < cap) {
         await Future<void>.delayed(cap - sinceFrame.elapsed);

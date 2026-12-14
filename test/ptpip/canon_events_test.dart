@@ -18,7 +18,6 @@ const _evfProperty = 0xD1B0;
 const _isoProperty = 0xD103;
 const _isoValues = [0x48, 0x50, 0x58];
 const _enumDataType = 3;
-const _u32 = 4;
 
 Uint8List _join(List<List<int>> parts) =>
     Uint8List.fromList([for (final part in parts) ...part]);
@@ -162,12 +161,23 @@ void main() {
     );
   });
 
-  test('0xC18B stays an unknown record', () {
-    final record = _unknownRecord(_u32);
-    ByteData.sublistView(record).setUint32(4, 0xC18B, Endian.little);
-    final records = canonEventRecords(record);
-    expect(records.single.type, 0xC18B);
-    expect(parseCanonEvent(records.single), isNull);
+  test('0xC18B is the camera status, a short one is skipped', () {
+    final short = _unknownRecord(0);
+    ByteData.sublistView(short).setUint32(4, 0xC18B, Endian.little);
+
+    expect(
+      parseCanonEvents(
+        _join([
+          cameraStatusRecord(CanonCameraStatus.capturing),
+          short,
+          cameraStatusRecord(CanonCameraStatus.idle),
+        ]),
+      ),
+      [
+        const CanonCameraStatusChanged(CanonCameraStatus.capturing),
+        const CanonCameraStatusChanged(CanonCameraStatus.idle),
+      ],
+    );
   });
 
   test('unknown and too short records are skipped by their size', () {
