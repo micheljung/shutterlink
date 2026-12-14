@@ -514,6 +514,13 @@ class FakePtpDevice {
         return _setCanonProperty(dataOut);
       case CanonEosOperation.getViewFinderData:
         return _viewFinderData();
+      case CanonEosOperation.remoteReleaseOn
+          when remoteReleaseOnBusyResponses > 0:
+        remoteReleaseOnBusyResponses--;
+        return const FakePtpReply(PtpResponseCode.deviceBusy);
+      case CanonEosOperation.remoteReleaseOff when remoteReleaseOffFailures > 0:
+        remoteReleaseOffFailures--;
+        return const FakePtpReply(PtpResponseCode.generalError);
       case CanonEosOperation.remoteReleaseOn ||
           CanonEosOperation.remoteReleaseOff ||
           CanonEosOperation.zoom ||
@@ -529,7 +536,9 @@ class FakePtpDevice {
             p.firstOrNull == CanonRemoteRelease.fullPress) {
           _capture();
         }
-        return const FakePtpReply(PtpResponseCode.ok);
+        return FakePtpReply(shutterFailureCode ?? PtpResponseCode.ok);
+      case CanonEosOperation.bulbStart || CanonEosOperation.bulbEnd:
+        return FakePtpReply(shutterFailureCode ?? PtpResponseCode.ok);
       case CanonEosOperation.getEvent:
         return FakePtpReply(PtpResponseCode.ok, data: _eventData());
       case NikonOperation.getEvent:
@@ -544,18 +553,6 @@ class FakePtpDevice {
           initiateCaptureBusyResponses--;
           return const FakePtpReply(PtpResponseCode.deviceBusy);
         }
-        return FakePtpReply(shutterFailureCode ?? PtpResponseCode.ok);
-      case CanonEosOperation.remoteReleaseOn
-          when remoteReleaseOnBusyResponses > 0:
-        remoteReleaseOnBusyResponses--;
-        return const FakePtpReply(PtpResponseCode.deviceBusy);
-      case CanonEosOperation.remoteReleaseOff when remoteReleaseOffFailures > 0:
-        remoteReleaseOffFailures--;
-        return const FakePtpReply(PtpResponseCode.generalError);
-      case CanonEosOperation.remoteReleaseOn ||
-          CanonEosOperation.remoteReleaseOff ||
-          CanonEosOperation.bulbStart ||
-          CanonEosOperation.bulbEnd:
         return FakePtpReply(shutterFailureCode ?? PtpResponseCode.ok);
       case PtpOperation.closeSession ||
           CanonEosOperation.setRemoteMode ||
