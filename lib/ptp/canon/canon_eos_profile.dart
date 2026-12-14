@@ -316,13 +316,16 @@ class _CanonEosConnection implements ProfileConnection {
           .timeout(_session.responseTimeout + _remoteModeExitTimeout)
           .then<void>((_) => shutter._held = false, onError: (_) {});
     }
-    // Enough for the frame in flight and both live view restores.
-    await remoteControl
-        ?.close()
-        .timeout(_session.responseTimeout * 3 + _remoteModeExitTimeout)
-        .then<void>((_) {}, onError: (_) {});
-    remoteControl?.dispose();
-    if (!_supported.contains(CanonEosOperation.setRemoteMode)) {
+    final remote = remoteControl;
+    final closed =
+        remote == null ||
+        await remote
+            .close()
+            .timeout(remote.closeBudget(_session.responseTimeout))
+            .then((_) => true, onError: (_) => false);
+    remote?.dispose();
+    // A remote mode sent while live view still restores could overtake it.
+    if (!closed || !_supported.contains(CanonEosOperation.setRemoteMode)) {
       return;
     }
     await _session

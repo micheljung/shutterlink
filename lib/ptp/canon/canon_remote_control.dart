@@ -21,6 +21,10 @@ const _canonSettings = {
   RemoteSetting.afMode: CanonEosProperty.afMode,
 };
 
+/// Live view's start (2 properties, each with busy retries), the frame in
+/// flight and both restores.
+const _liveViewCloseTransactions = 2 * canonLiveViewBusyAttempts + 1 + 2;
+
 /// Zoom (0x9158) levels: off, 5x and 10x.
 const canonZoomLevels = [1, 5, 10];
 
@@ -111,6 +115,9 @@ class CanonRemoteControl implements RemoteControl {
   final _events = StreamController<CanonEvent>.broadcast(sync: true);
   bool _open = false;
   bool _triggering = false;
+
+  /// Completes once a running trigger has let go of its buttons.
+  Completer<void>? _pressing;
   bool _disposed = false;
 
   /// Whether this camera sent CameraStatusChanged in this session.
@@ -216,6 +223,7 @@ class CanonRemoteControl implements RemoteControl {
       return TriggerResult.busy;
     }
     _triggering = true;
+    final pressing = _pressing = Completer<void>();
     final release = liveView?.hold() ?? () {};
     final exposure = _exposure();
     _CaptureWatch? capture;
@@ -245,6 +253,7 @@ class CanonRemoteControl implements RemoteControl {
         }
       } finally {
         await _releaseButtons(exposure);
+        _endPressing(pressing);
       }
       final started = await capture.started
           .timeout(_quirks.captureStartTimeout + exposure)
@@ -264,10 +273,20 @@ class CanonRemoteControl implements RemoteControl {
       return TriggerResult.fired;
     } finally {
       _triggering = false;
+      _endPressing(pressing);
       if (!handedOver) {
         capture?.cancel();
         release();
       }
+    }
+  }
+
+  void _endPressing(Completer<void> pressing) {
+    if (!pressing.isCompleted) {
+      pressing.complete();
+    }
+    if (identical(_pressing, pressing)) {
+      _pressing = null;
     }
   }
 
@@ -414,15 +433,32 @@ class CanonRemoteControl implements RemoteControl {
   }
 
   /// Stops live view, which hands the view back to the camera's screen,
-  /// and polls at the idle interval again.
+  /// and polls at the idle interval again. A trigger still pressing is let
+  /// finish its press and release first, so the two never interleave; its
+  /// wait for the capture afterwards does not hold [close] up.
   @override
   Future<void> close() async {
     if (_open) {
       _open = false;
       _setPollInterval(_idlePollInterval);
     }
+    await _pressing?.future;
     await _releaseButtons();
     await liveView?.stop();
+  }
+
+  /// The longest [close] can take on a camera that answers within
+  /// [responseTimeout]: a running trigger's presses and releases, one with
+  /// the exposure's timeout, then live view's queued start with its busy
+  /// retries, the frame in flight and both restores.
+  Duration closeBudget(Duration responseTimeout) {
+    final release = _exposure() + _quirks.captureHoldMargin;
+    final longRelease = release > responseTimeout ? release : responseTimeout;
+    final presses = _quirks.shutterBusyRetry.attempts * 2;
+    return responseTimeout * (presses + 1 + _liveViewCloseTransactions) +
+        longRelease +
+        _quirks.shutterBusyRetry.delay * presses +
+        canonLiveViewBusyRetryDelay * canonLiveViewBusyAttempts * 2;
   }
 
   /// Ends every stream once the session is over.

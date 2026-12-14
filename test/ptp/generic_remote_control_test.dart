@@ -404,6 +404,26 @@ void main() {
     await ended.timeout(_deadline);
   });
 
+  test('settingChanges ends when the camera is lost, never opened', () async {
+    final device = _device();
+    final pipe = FakeUsbPipe(device);
+    final client = await connectUsb(
+      BulkLink(pipe),
+      registry: const ProfileRegistry([GenericPtpProfile()]),
+      responseTimeout: testResponseTimeout,
+    );
+    addTearDown(client.close);
+    final remote = client.remoteControl!;
+    final ended = remote.settingChanges.drain<void>();
+
+    pipe.unplug();
+
+    await ended.timeout(_deadline);
+    await remote.open();
+    await Future<void>.delayed(GenericRemoteControl.defaultPollInterval * 2);
+    expect(_count(device, PtpOperation.getDevicePropDesc), 4);
+  });
+
   group('polling', () {
     test('a body change shows within one poll while open', () {
       fakeAsync((async) {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
@@ -97,6 +98,27 @@ Future<PtpCameraClient> _connect(
   );
   addTearDown(client.close);
   return client;
+}
+
+/// Until the poller has fetched [count] more GetEvent batches.
+Future<void> _polls(FakePtpDevice device, int count) =>
+    _until(() => true, after: device, polls: count);
+
+/// Until [done] holds, checked every few milliseconds; with [after], not
+/// before the device answered [polls] more GetEvents.
+Future<void> _until(
+  bool Function() done, {
+  FakePtpDevice? after,
+  int polls = 0,
+}) async {
+  final target = (after?.getEventCount ?? 0) + polls;
+  final clock = Stopwatch()..start();
+  while (!done() || (after != null && after.getEventCount <= target)) {
+    if (clock.elapsed > _deadline) {
+      fail('Timed out waiting');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
 }
 
 /// Each vendor call as its opcode followed by its parameters.
@@ -615,6 +637,55 @@ void main() {
       expect(_count(device, CanonEosOperation.remoteReleaseOff), 2);
     });
 
+    test(
+      'close waits for a running trigger to let go of its buttons',
+      () async {
+        final device = _device()..remoteReleaseOnBusyResponses = 1;
+        final remote = (await _connect(
+          device,
+          quirks: const CanonEosQuirks(
+            shutterBusyRetry: RetryPolicy(
+              attempts: 3,
+              delay: Duration(milliseconds: 200),
+            ),
+            remotePollInterval: Duration(milliseconds: 250),
+            captureStartTimeout: Duration(milliseconds: 400),
+          ),
+        )).remoteControl!;
+
+        final shot = remote.trigger();
+        await _until(
+          () => _count(device, CanonEosOperation.remoteReleaseOn) == 1,
+        );
+        await remote.close();
+
+        expect(_calls(device), [
+          [
+            CanonEosOperation.remoteReleaseOn,
+            CanonRemoteRelease.halfPress,
+            CanonRemoteRelease.withAutofocus,
+          ],
+          [
+            CanonEosOperation.remoteReleaseOn,
+            CanonRemoteRelease.fullPress,
+            CanonRemoteRelease.withAutofocus,
+          ],
+          [CanonEosOperation.remoteReleaseOff, CanonRemoteRelease.fullPress],
+          [CanonEosOperation.remoteReleaseOff, CanonRemoteRelease.halfPress],
+        ]);
+        expect(await shot, TriggerResult.fired);
+      },
+    );
+
+    test('close while idle sends no release', () async {
+      final device = _device();
+      final remote = (await _connect(device)).remoteControl!;
+
+      await remote.close().timeout(_deadline);
+
+      expect(device.vendorCalls, isEmpty);
+    });
+
     test('a second trigger while one runs is busy', () async {
       final device = _device();
       final remote = (await _connect(device)).remoteControl!;
@@ -705,17 +776,17 @@ void main() {
       test('0xC185 in the batch of 0xC18B = 1 does not end the hold '
           '(0xC185 first: $storageFirst)', () async {
         await startLiveView(_longHoldQuirks);
+        // The shot never ends by itself; the test sends the idle status.
         device
           ..storageChangedBeforeStatus = storageFirst
-          ..captureObjectDelay = const Duration(milliseconds: 600);
+          ..captureObjectDelay = const Duration(hours: 1);
 
         expect(await remote.trigger(), TriggerResult.fired);
-        await Future<void>.delayed(const Duration(milliseconds: 300));
+        await _polls(device, 2);
         expect(liveView.isHeld, isTrue);
-        await Future<void>.delayed(
-          const Duration(milliseconds: 300) + device.captureIdleDelay + _settle,
-        );
-        expect(liveView.isHeld, isFalse);
+
+        device.queueEventRecord(cameraStatusRecord(CanonCameraStatus.idle));
+        await _until(() => !liveView.isHeld);
       });
     }
 
@@ -939,6 +1010,51 @@ void main() {
         CanonEvfMode.off,
       );
     });
+
+    test(
+      'closing the client restores live view before the remote mode',
+      () async {
+        // Enough queued work that closing takes longer than a few
+        // response timeouts: a trigger's busy presses and live view's
+        // busy start.
+        final device = _device()
+          ..setCanonPropertyBusyResponses = 2
+          ..remoteReleaseOnBusyResponses = 2;
+        final client = await connectUsb(
+          BulkLink(
+            FakeUsbPipe(device, readDelay: const Duration(milliseconds: 300)),
+          ),
+          registry: ProfileRegistry([const CanonEosProfile(quirks: _quirks)]),
+          responseTimeout: testResponseTimeout,
+          options: const ProfileOptions(eventPollInterval: Duration(hours: 1)),
+        );
+        final remote = client.remoteControl!;
+        final liveView = remote.liveView!..frames.listen(null);
+        unawaited(liveView.start());
+        unawaited(remote.trigger());
+
+        await client.close();
+
+        final opcodes = device.receivedOpcodes;
+        expect(
+          opcodes.lastIndexOf(CanonEosOperation.setRemoteMode),
+          greaterThan(
+            opcodes.lastIndexOf(CanonEosOperation.setDevicePropValueEx),
+          ),
+        );
+        expect(
+          device.canonPropertyPayloads
+              .map(_decodeProperty)
+              .toList()
+              .reversed
+              .take(2),
+          [
+            (CanonEosProperty.evfMode, CanonEvfMode.off),
+            (CanonEosProperty.evfOutputDevice, CanonEvfOutput.tft),
+          ],
+        );
+      },
+    );
 
     test('closing the client leaves live view', () async {
       final device = _device();
