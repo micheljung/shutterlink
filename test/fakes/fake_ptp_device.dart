@@ -371,8 +371,8 @@ class FakePtpDevice {
   /// Every SetDevicePropValueEx payload, in order.
   final canonPropertyPayloads = <Uint8List>[];
 
-  /// JPEGs GetViewFinderData hands out, one per request, while the EVF
-  /// output includes the PC.
+  /// JPEGs GetViewFinderData hands out, one per request, while the EVF is
+  /// on and its output includes the PC.
   final liveViewFrames = Queue<Uint8List>();
 
   /// Response codes GetViewFinderData answers with before any frame, one per
@@ -613,7 +613,8 @@ class FakePtpDevice {
       return FakePtpReply(viewFinderCodes.removeFirst());
     }
     final output = canonProperties[CanonEosProperty.evfOutputDevice] ?? 0;
-    if ((output & CanonEvfOutput.pc) == 0 || liveViewFrames.isEmpty) {
+    final evfOn = canonProperties[CanonEosProperty.evfMode] == CanonEvfMode.on;
+    if (!evfOn || (output & CanonEvfOutput.pc) == 0 || liveViewFrames.isEmpty) {
       return const FakePtpReply(CanonEosResponseCode.deviceNotReady);
     }
     final data = PtpDataWriter()

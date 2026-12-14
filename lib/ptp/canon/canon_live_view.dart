@@ -55,7 +55,8 @@ Uint8List canonPropertyPayload(int property, int value) {
 /// Canon EOS live view on a [PtpSession]: [start] sends the viewfinder to
 /// the host, then frames are fetched one GetViewFinderData at a time until
 /// [stop] is called or [frames] is cancelled. Stopping hands the viewfinder
-/// back to the camera's screen.
+/// back to the camera's screen and turns the EVF off, so the camera leaves
+/// live view.
 ///
 /// Requests share the session's queue with every other command, so the
 /// event poller and downloads interleave with frames.
@@ -118,8 +119,8 @@ class CanonLiveViewLoop {
     }
   }
 
-  /// Stops fetching, restores the EVF output to the camera's screen and
-  /// closes [frames]. Safe to call more than once.
+  /// Stops fetching, restores the EVF output to the camera's screen, turns
+  /// the EVF off and closes [frames]. Safe to call more than once.
   Future<void> stop() => _stopped ??= _shutdown();
 
   Future<void> _enable() async {
@@ -137,6 +138,10 @@ class CanonLiveViewLoop {
       await _setProperty(
         CanonEosProperty.evfOutputDevice,
         CanonEvfOutput.tft,
+      ).then<void>((_) {}, onError: (_) {});
+      await _setProperty(
+        CanonEosProperty.evfMode,
+        CanonEvfMode.off,
       ).then<void>((_) {}, onError: (_) {});
     }
     unawaited(_frames.close());

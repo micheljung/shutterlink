@@ -90,6 +90,7 @@ abstract final class CanonEvfOutput {
 }
 
 abstract final class CanonEvfMode {
+  static const off = 0;
   static const on = 1;
 }
 
