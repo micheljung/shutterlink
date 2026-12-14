@@ -4,6 +4,7 @@ import 'dataset.dart';
 import 'initiate_capture_shutter.dart';
 import 'ptp_constants.dart';
 import 'ptp_session.dart';
+import 'remote_control.dart';
 import 'shutter_control.dart';
 
 /// Standard PTP only, for cameras no vendor profile claims. New shots are
@@ -43,6 +44,9 @@ class _GenericConnection implements ProfileConnection {
 
   @override
   final ShutterControl? shutter;
+
+  @override
+  RemoteControl? get remoteControl => null;
 
   @override
   Stream<ProfileEvent> get events => const Stream.empty();

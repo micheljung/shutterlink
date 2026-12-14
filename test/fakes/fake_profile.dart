@@ -5,6 +5,7 @@ import 'package:shutterlink/ptp/camera_profile.dart';
 import 'package:shutterlink/ptp/dataset.dart';
 import 'package:shutterlink/ptp/ptp_constants.dart';
 import 'package:shutterlink/ptp/ptp_session.dart';
+import 'package:shutterlink/ptp/remote_control.dart';
 import 'package:shutterlink/ptp/shutter_control.dart';
 
 /// A vendor profile that exists only in tests: it claims cameras whose
@@ -51,6 +52,9 @@ class _FakeProfileConnection implements ProfileConnection {
 
   @override
   ShutterControl? get shutter => null;
+
+  @override
+  RemoteControl? get remoteControl => null;
 
   @override
   ReconnectPolicy? get reconnectPolicy => null;

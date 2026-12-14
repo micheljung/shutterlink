@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../data/exif.dart';
 import '../ptp/ptp_constants.dart';
+import '../ptp/remote_control.dart';
 import '../ptp/shutter_control.dart';
 import '../ptpip/camera_client.dart';
 
@@ -103,7 +104,11 @@ class DemoCameraClient implements CameraClient {
   ReconnectPolicy? get reconnectPolicy => null;
 
   @override
-  Future<Uint8List?> thumbnail(int handle, {CancelToken? cancelToken}) async {
+  Future<Uint8List?> thumbnail(
+    int handle, {
+    CancelToken? cancelToken,
+    bool urgent = false,
+  }) async {
     bool cancelled() => cancelToken?.isCancelled ?? false;
     final photo = _photos[handle];
     if (photo == null || cancelled()) return null;
@@ -180,6 +185,9 @@ class DemoCameraClient implements CameraClient {
 
   @override
   ShutterControl? get shutter => null;
+
+  @override
+  RemoteControl? get remoteControl => null;
 
   @override
   bool get canDelete => true;

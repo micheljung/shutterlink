@@ -5,6 +5,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shutterlink/data/photo_saver.dart';
 import 'package:shutterlink/feature/gallery/thumbnail_cache.dart';
+import 'package:shutterlink/ptp/remote_control.dart';
 import 'package:shutterlink/ptp/shutter_control.dart';
 import 'package:shutterlink/ptpip/camera_client.dart';
 import 'package:shutterlink/ptpip/canon_eos.dart';
@@ -46,6 +47,10 @@ class FakeCameraClient implements CameraClient {
   /// What [shutter] returns.
   @override
   ShutterControl? shutter;
+
+  /// What [remoteControl] returns.
+  @override
+  RemoteControl? remoteControl;
   final deleted = <int>[];
   Set<int> deleteDenied = {};
   Completer<void>? deleteGate;
@@ -54,6 +59,9 @@ class FakeCameraClient implements CameraClient {
   final downloadLengths = <int, List<int?>>{};
   final thumbnailRequests = <int>[];
   final thumbnailTokens = <CancelToken?>[];
+
+  /// Whether each [thumbnail] call was urgent, in order.
+  final thumbnailUrgency = <bool>[];
   final downloadChunkSizes = <int, List<int?>>{};
   final downloadTokens = <int, List<CancelToken?>>{};
   final contentOverrides = <int, Uint8List>{};
@@ -146,9 +154,14 @@ class FakeCameraClient implements CameraClient {
   ReconnectPolicy? reconnectPolicy;
 
   @override
-  Future<Uint8List?> thumbnail(int handle, {CancelToken? cancelToken}) async {
+  Future<Uint8List?> thumbnail(
+    int handle, {
+    CancelToken? cancelToken,
+    bool urgent = false,
+  }) async {
     thumbnailRequests.add(handle);
     thumbnailTokens.add(cancelToken);
+    thumbnailUrgency.add(urgent);
     await thumbnailGate?.future;
     return Uint8List.fromList([handle]);
   }

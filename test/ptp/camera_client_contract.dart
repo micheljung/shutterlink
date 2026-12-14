@@ -93,6 +93,35 @@ void cameraClientContract(String name, OpenFakeClient open) {
       );
     });
 
+    test('an urgent thumbnail goes between download chunks', () async {
+      final object = await photo(FakePtpDevice.largeJpegHandle);
+      final downloaded = download(object);
+      final thumbnail = client.thumbnail(
+        FakePtpDevice.jpegHandle,
+        urgent: true,
+      );
+
+      expect(await thumbnail, isNotEmpty);
+      expect(await downloaded, contentOf(FakePtpDevice.largeJpegHandle));
+      expect(
+        device.receivedOpcodes.indexOf(PtpOperation.getThumb),
+        lessThan(
+          device.receivedOpcodes.lastIndexOf(PtpOperation.getPartialObject),
+        ),
+      );
+    });
+
+    test('an urgent thumbnail of a photo without one is null', () async {
+      expect(
+        await client.thumbnail(FakePtpDevice.rawHandle, urgent: true),
+        isNull,
+      );
+    });
+
+    test('a profile without remote shooting offers no remote control', () {
+      expect(client.remoteControl, isNull);
+    });
+
     test('downloads more than 64 KiB from an offset', () async {
       const offset = 1000;
       final object = await photo(FakePtpDevice.largeJpegHandle);
