@@ -1,10 +1,10 @@
 import 'camera_client.dart';
 import 'camera_profile.dart';
 import 'dataset.dart';
+import 'generic_remote_control.dart';
 import 'initiate_capture_shutter.dart';
 import 'ptp_constants.dart';
 import 'ptp_session.dart';
-import 'remote_control.dart';
 import 'shutter_control.dart';
 
 /// Standard PTP only, for cameras no vendor profile claims. New shots are
@@ -25,19 +25,29 @@ class GenericPtpProfile implements CameraProfile {
   @override
   bool matches(PtpDeviceInfo info) => true;
 
+  /// Reads the standard exposure properties when the camera can be
+  /// released or set remotely.
   @override
   Future<ProfileConnection> attach(
     PtpSession session,
     PtpDeviceInfo info,
     ProfileOptions options,
-  ) async => _GenericConnection(
-    id,
-    InitiateCaptureShutter.from(session, info, busyRetry: shutterBusyRetry),
-  );
+  ) async {
+    final shutter = InitiateCaptureShutter.from(
+      session,
+      info,
+      busyRetry: shutterBusyRetry,
+    );
+    return _GenericConnection(
+      id,
+      shutter,
+      await GenericRemoteControl.attach(session, info, shutter),
+    );
+  }
 }
 
 class _GenericConnection implements ProfileConnection {
-  _GenericConnection(this.profileId, this.shutter);
+  _GenericConnection(this.profileId, this.shutter, this.remoteControl);
 
   @override
   final String profileId;
@@ -46,7 +56,7 @@ class _GenericConnection implements ProfileConnection {
   final ShutterControl? shutter;
 
   @override
-  RemoteControl? get remoteControl => null;
+  final GenericRemoteControl? remoteControl;
 
   @override
   Stream<ProfileEvent> get events => const Stream.empty();
@@ -68,5 +78,5 @@ class _GenericConnection implements ProfileConnection {
   ReconnectPolicy? get reconnectPolicy => null;
 
   @override
-  Future<void> detach() async {}
+  Future<void> detach() async => remoteControl?.close();
 }
