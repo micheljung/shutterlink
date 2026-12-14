@@ -152,10 +152,9 @@ void main() {
     await queue().enqueue(sessionCode: code, file: kept);
     final orphan = await photo('orphan');
     final downloading = await photo('downloading');
-    final old = DateTime.now().subtract(SessionsUploadQueue.orphanAge * 2);
+    final old = now.subtract(SessionsUploadQueue.orphanAge * 2);
     await orphan.setLastModified(old);
     await kept.setLastModified(old);
-    now = DateTime.now().toUtc();
 
     final reloaded = SessionsUploadQueue(
       manifest,
