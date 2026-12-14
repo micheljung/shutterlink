@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' show min;
 import 'dart:typed_data';
 
+import '../camera_client.dart';
 import '../ptp_constants.dart';
 import '../ptp_session.dart';
 import '../ptp_transport.dart';
@@ -17,6 +18,8 @@ const _u32Size = 4;
 const _recordHeaderSize = 2 * _u32Size;
 const _propertyPayloadSize = 3 * _u32Size;
 const _backoffGrowth = 2;
+const _busyAttempts = 3;
+const _busyRetryDelay = Duration(milliseconds: 100);
 
 /// The JPEG payloads in a GetViewFinderData response. Its records are
 /// `u32 length, u32 type, payload`; a malformed record ends the list.
@@ -94,7 +97,9 @@ class CanonLiveViewLoop {
   Future<void>? _loop;
   Future<void>? _stopped;
   bool _stopping = false;
-  final _stopSignal = Completer<void>();
+
+  /// Completes when the holds are released or the loop stops.
+  Completer<void>? _wake;
   int _notReadyCount = 0;
   int _busyCount = 0;
   int _errorCount = 0;
@@ -137,14 +142,26 @@ class CanonLiveViewLoop {
   /// the EVF off and closes [frames]. Safe to call more than once.
   Future<void> stop() => _stopped ??= _shutdown();
 
+  /// Whether [stop] was called, by the owner or after a failure.
+  bool get isStopping => _stopping;
+
+  /// A camera still busy, e.g. saving a shot, is asked again.
   Future<void> _enable() async {
-    await _setProperty(CanonEosProperty.evfMode, CanonEvfMode.on);
-    await _setProperty(CanonEosProperty.evfOutputDevice, output);
+    await _setProperty(CanonEosProperty.evfMode, CanonEvfMode.on, retry: true);
+    await _setProperty(CanonEosProperty.evfOutputDevice, output, retry: true);
+  }
+
+  void _wakeUp() {
+    final wake = _wake;
+    _wake = null;
+    if (wake != null && !wake.isCompleted) {
+      wake.complete();
+    }
   }
 
   Future<void> _shutdown() async {
     _stopping = true;
-    _stopSignal.complete();
+    _wakeUp();
     final startup = _startup;
     if (startup != null) {
       await startup.then<void>((_) {}, onError: (_) {});
@@ -178,7 +195,9 @@ class CanonLiveViewLoop {
     while (!_stopping) {
       final holds = this.holds;
       if (holds != null && holds.isHeld) {
-        await Future.any([holds.released, _stopSignal.future]);
+        final wake = _wake = Completer<void>();
+        unawaited(holds.released.then((_) => _wakeUp()));
+        await wake.future;
         continue;
       }
       final cap = minFrameInterval;
@@ -230,10 +249,27 @@ class CanonLiveViewLoop {
     }
   }
 
-  Future<void> _setProperty(int property, int value) async {
-    await _session.execute(
-      CanonEosOperation.setDevicePropValueEx,
-      dataOut: canonPropertyPayload(property, value),
-    );
+  Future<void> _setProperty(
+    int property,
+    int value, {
+    bool retry = false,
+  }) async {
+    for (var attempt = 1; ; attempt++) {
+      final result = await _session.execute(
+        CanonEosOperation.setDevicePropValueEx,
+        dataOut: canonPropertyPayload(property, value),
+        acceptedCodes: const {PtpResponseCode.ok, PtpResponseCode.deviceBusy},
+      );
+      if (result.code == PtpResponseCode.ok) {
+        return;
+      }
+      if (!retry || attempt >= _busyAttempts) {
+        throw PtpResponseException(
+          CanonEosOperation.setDevicePropValueEx,
+          result.code,
+        );
+      }
+      await Future<void>.delayed(_busyRetryDelay);
+    }
   }
 }

@@ -469,7 +469,10 @@ class CanonLiveView implements LiveView {
   final _holds = LiveViewHolds();
   final _frames = StreamController<Uint8List>.broadcast();
   CanonLiveViewLoop? _loop;
-  Future<void>? _starting;
+
+  /// The last start or stop; the next one waits for it, so the property
+  /// changes of two loops never interleave.
+  Future<void> _pending = Future.value();
   double? _fpsCap;
 
   /// Whether a hold is outstanding.
@@ -479,40 +482,33 @@ class CanonLiveView implements LiveView {
   Stream<Uint8List> get frames => _frames.stream;
 
   @override
-  Future<void> start() async {
-    if (_loop != null) {
-      return _starting;
+  Future<void> start() => _serialize(_start);
+
+  @override
+  Future<void> stop() => _serialize(() async => _loop?.stop());
+
+  Future<void> _serialize(Future<void> Function() step) {
+    final run = _pending.then((_) => step());
+    _pending = run.then<void>((_) {}, onError: (_) {});
+    return run;
+  }
+
+  /// A loop that failed has stopped itself; its restore runs before the new
+  /// loop turns the EVF on.
+  Future<void> _start() async {
+    final previous = _loop;
+    if (previous != null && !previous.isStopping) {
+      return;
     }
+    await previous?.stop();
     final loop = _loop = CanonLiveViewLoop(
       _session,
       output: output,
       minFrameInterval: _interval(_fpsCap),
       holds: _holds,
     );
-    loop.frames.listen(
-      _frames.add,
-      onError: _frames.addError,
-      onDone: () {
-        if (identical(_loop, loop)) {
-          _loop = null;
-        }
-      },
-    );
-    try {
-      await (_starting = loop.start());
-    } catch (_) {
-      if (identical(_loop, loop)) {
-        _loop = null;
-      }
-      rethrow;
-    }
-  }
-
-  @override
-  Future<void> stop() async {
-    final loop = _loop;
-    _loop = null;
-    await loop?.stop();
+    loop.frames.listen(_frames.add, onError: _frames.addError);
+    await loop.start();
   }
 
   @override
