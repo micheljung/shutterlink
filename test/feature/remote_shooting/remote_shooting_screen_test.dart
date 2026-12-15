@@ -202,6 +202,18 @@ void main() {
     expect(find.byType(Image), findsOneWidget);
   });
 
+  testWidgets('the shutter is off until the baseline is taken', (tester) async {
+    final gate = client.newestFolderGate = Completer<void>();
+    await pumpScreen(tester);
+    expect(enabled(tester, RemoteShootingScreen.shutterLabel), isFalse);
+
+    gate.complete();
+    // The baseline lands after the first frame; the second shows it.
+    await tester.pump();
+    await tester.pump();
+    expect(enabled(tester, RemoteShootingScreen.shutterLabel), isTrue);
+  });
+
   testWidgets('the shutter is off while a trigger runs', (tester) async {
     final gate = remote.triggerGate = Completer<void>();
     await pumpScreen(tester);

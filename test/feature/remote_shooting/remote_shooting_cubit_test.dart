@@ -296,6 +296,17 @@ void main() {
     expect(client.diffs, 1);
   });
 
+  test('the cubit is ready once the baseline is taken', () async {
+    final gate = client.baselineGate = Completer<void>();
+    final starting = start();
+    await pumpEventQueue();
+    expect(cubit.state.ready, isFalse);
+
+    gate.complete();
+    await starting;
+    expect(cubit.state.ready, isTrue);
+  });
+
   test('start runs once', () async {
     await start();
     await cubit.start();

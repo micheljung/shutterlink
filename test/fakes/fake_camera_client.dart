@@ -74,6 +74,9 @@ class FakeCameraClient implements CameraClient {
   int chunkSize = fakeChunkSize;
   Completer<void>? objectInfoGate;
 
+  /// Holds [newestFolderHandles].
+  Completer<void>? newestFolderGate;
+
   /// Holds [listPhotos], like a slow walk of a large card.
   Completer<void>? listPhotosGate;
 
@@ -124,6 +127,7 @@ class FakeCameraClient implements CameraClient {
 
   @override
   Future<List<int>> newestFolderHandles() async {
+    await newestFolderGate?.future;
     final newest = folderOf.values.maxOrNull;
     return [
       for (final object in objects)

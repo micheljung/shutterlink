@@ -18,11 +18,16 @@ const remoteDownloadChunkSize = 256 * 1024;
 
 class RemoteShootingState extends Equatable {
   const RemoteShootingState({
+    this.ready = false,
     this.triggering = false,
     this.latest,
     this.thumbnail,
     this.downloadable = false,
   });
+
+  /// The baseline is taken, so a shot from now on is followed. Before it,
+  /// a shot could land in the baseline and never show.
+  final bool ready;
 
   /// A trigger is running.
   final bool triggering;
@@ -37,11 +42,13 @@ class RemoteShootingState extends Equatable {
   final bool downloadable;
 
   RemoteShootingState copyWith({
+    bool? ready,
     bool? triggering,
     PhotoGroup? latest,
     Uint8List? Function()? thumbnail,
     bool? downloadable,
   }) => RemoteShootingState(
+    ready: ready ?? this.ready,
     triggering: triggering ?? this.triggering,
     latest: latest ?? this.latest,
     thumbnail: thumbnail != null ? thumbnail() : this.thumbnail,
@@ -49,7 +56,13 @@ class RemoteShootingState extends Equatable {
   );
 
   @override
-  List<Object?> get props => [triggering, latest, thumbnail, downloadable];
+  List<Object?> get props => [
+    ready,
+    triggering,
+    latest,
+    thumbnail,
+    downloadable,
+  ];
 }
 
 /// Fires the shutter of [client]'s remote and follows the shots that land
@@ -123,6 +136,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
     _handles = detector.handles.listen(_resolve);
     _captures = _remote.captureStarted.listen((_) => detector.requestDiff());
     detector.start();
+    _emit(state.copyWith(ready: true));
   }
 
   /// Fires the shutter once and looks for the shot right away. Throws what
@@ -169,6 +183,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
     }
     _emit(
       RemoteShootingState(
+        ready: state.ready,
         triggering: state.triggering,
         latest: group,
         thumbnail: sameShot ? state.thumbnail : null,
