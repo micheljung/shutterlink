@@ -11,12 +11,15 @@ import '../ptp/ptp_constants.dart';
 import '../ptp/remote_control.dart';
 import '../ptp/shutter_control.dart';
 import '../ptpip/camera_client.dart';
+import 'demo_remote_control.dart';
+import 'phone_camera.dart';
 
 /// A pretend camera whose card holds photos from this phone, with shots from
 /// the phone's camera added as new shots. Deleting only takes a photo off the
 /// card; the phone's file stays.
 class DemoCameraClient implements CameraClient {
-  DemoCameraClient._(this._photos) : _lastHandle = _photos.keys.fold(0, max);
+  DemoCameraClient._(this._photos, this._phoneCamera)
+    : _lastHandle = _photos.keys.fold(0, max);
 
   static const manufacturer = 'Shutterlink';
   static const model = 'Demo camera';
@@ -26,13 +29,17 @@ class DemoCameraClient implements CameraClient {
   static const thumbnailWidth = 160;
   static const chunkSize = 512 * 1024;
 
-  static Future<DemoCameraClient> open(List<File> photos) async {
+  /// [phoneCamera] takes the shots of [remoteControl].
+  static Future<DemoCameraClient> open(
+    List<File> photos, {
+    PhoneCamera phoneCamera = const PhoneCamera(),
+  }) async {
     final entries = <int, (File, CameraObject)>{};
     for (final (index, file) in photos.indexed) {
       final handle = index + 1;
       entries[handle] = (file, await _object(handle, file));
     }
-    return DemoCameraClient._(entries);
+    return DemoCameraClient._(entries, phoneCamera);
   }
 
   static Future<CameraObject> _object(int handle, File file) async {
@@ -57,6 +64,7 @@ class DemoCameraClient implements CameraClient {
   }
 
   final Map<int, (File, CameraObject)> _photos;
+  final PhoneCamera _phoneCamera;
 
   /// Handles are never reused, also not after a delete, as on a real card.
   int _lastHandle;
@@ -194,7 +202,10 @@ class DemoCameraClient implements CameraClient {
   ShutterControl? get shutter => null;
 
   @override
-  RemoteControl? get remoteControl => null;
+  late final RemoteControl remoteControl = DemoRemoteControl(
+    this,
+    _phoneCamera,
+  );
 
   @override
   bool get canDelete => true;
