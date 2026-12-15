@@ -77,7 +77,7 @@ class _RemoteShootingView extends StatelessWidget {
               FilledButton.icon(
                 icon: const Icon(Icons.camera),
                 label: const Text(RemoteShootingScreen.shutterLabel),
-                onPressed: state.triggering || !attached
+                onPressed: !state.ready || state.triggering || !attached
                     ? null
                     : () => _trigger(context),
               ),
