@@ -15,9 +15,11 @@ import 'package:shutterlink/feature/settings/settings_cubit.dart';
 import 'package:shutterlink/feature/settings/upload_settings_cubit.dart';
 import 'package:shutterlink/feature/upload/upload_status_cubit.dart';
 import 'package:shutterlink/feature/upload/upload_status_indicator.dart';
+import 'package:shutterlink/ptpip/camera_client.dart';
 import 'package:shutterlink/upload/destination.dart';
 
 import '../../fakes/fake_camera_client.dart';
+import '../../fakes/fake_remote_control.dart';
 
 class _MockConnectCubit extends MockCubit<ConnectState>
     implements ConnectCubit {}
@@ -39,6 +41,7 @@ const _destination = Destination(
   endpoint: 'https://dav.example.com',
 );
 const _phoneSize = Size(390, 844);
+const _mediumSize = Size(600, 1000);
 const _scrollStep = 100.0;
 
 void main() {
@@ -54,7 +57,10 @@ void main() {
     when(() => connect.disconnect()).thenAnswer((_) async {});
   });
 
-  Future<void> pumpPicker(WidgetTester tester) async {
+  CameraClient remoteCamera() =>
+      FakeCameraClient([])..remoteControl = FakeRemoteControl();
+
+  Future<void> pumpPicker(WidgetTester tester, {CameraClient? client}) async {
     final settings = _MockSettingsCubit();
     when(() => settings.state).thenReturn(
       const SettingsState(
@@ -79,7 +85,7 @@ void main() {
           BlocProvider<UploadStatusCubit>.value(value: uploads),
           BlocProvider<SessionsUploadCubit>.value(value: sessions),
         ],
-        child: MaterialApp(home: const ModePickerScreen()),
+        child: MaterialApp(home: ModePickerScreen(client: client)),
       ),
     );
   }
@@ -87,7 +93,7 @@ void main() {
   testWidgets('shows the title and every mode with its description', (
     tester,
   ) async {
-    await pumpPicker(tester);
+    await pumpPicker(tester, client: remoteCamera());
 
     expect(find.text(ModePickerScreen.title), findsOneWidget);
     for (final mode in OperatingMode.values) {
@@ -98,7 +104,7 @@ void main() {
 
   for (final mode in OperatingMode.values) {
     testWidgets('tapping ${mode.label} enters it', (tester) async {
-      await pumpPicker(tester);
+      await pumpPicker(tester, client: remoteCamera());
 
       await tester.tap(find.text(mode.label));
       await tester.pumpAndSettle();
@@ -114,14 +120,78 @@ void main() {
       ..physicalSize = _phoneSize
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await pumpPicker(tester);
+    await pumpPicker(tester, client: remoteCamera());
 
     final mode = OperatingMode.values.last;
     await tester.scrollUntilVisible(find.text(mode.description), _scrollStep);
+    // The scroll ends with ensureVisible, which lays out on the next frame.
+    await tester.pump();
     await tester.tap(find.text(mode.label));
     await tester.pumpAndSettle();
 
     expect(modes.state, mode);
+  });
+
+  testWidgets('Remote shows only for a camera with a remote control', (
+    tester,
+  ) async {
+    await pumpPicker(tester, client: FakeCameraClient([]));
+    expect(find.text(OperatingMode.remoteShooting.label), findsNothing);
+    expect(find.text(OperatingMode.browse.label), findsOneWidget);
+    expect(find.text(OperatingMode.liveShare.label), findsOneWidget);
+
+    await pumpPicker(tester);
+    expect(find.text(OperatingMode.remoteShooting.label), findsNothing);
+
+    await pumpPicker(tester, client: remoteCamera());
+    expect(find.text(OperatingMode.remoteShooting.label), findsOneWidget);
+  });
+
+  testWidgets('at 600 px four cards sit in a 2 x 2 grid', (tester) async {
+    tester.view
+      ..physicalSize = _mediumSize
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpPicker(tester, client: remoteCamera());
+
+    Rect card(OperatingMode mode) => tester.getRect(
+      find.ancestor(of: find.text(mode.label), matching: find.byType(Card)),
+    );
+    final browse = card(OperatingMode.browse);
+    final upload = card(OperatingMode.autoUpload);
+    final share = card(OperatingMode.liveShare);
+    final remote = card(OperatingMode.remoteShooting);
+
+    expect(upload.top, browse.top);
+    expect(upload.left, greaterThan(browse.right));
+    expect(share.top, greaterThan(browse.bottom));
+    expect(share.left, browse.left);
+    expect(remote.top, share.top);
+    expect(remote.left, upload.left);
+    expect(browse.width, upload.width);
+    expect(browse.width, greaterThan(_mediumSize.width / 3));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('at 600 px three cards sit in one row', (tester) async {
+    tester.view
+      ..physicalSize = _mediumSize
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpPicker(tester, client: FakeCameraClient([]));
+
+    final tops = {
+      for (final mode in ModePickerScreen.modesFor(null))
+        tester
+            .getRect(
+              find.ancestor(
+                of: find.text(mode.label),
+                matching: find.byType(Card),
+              ),
+            )
+            .top,
+    };
+    expect(tops, hasLength(1));
   });
 
   testWidgets('has the upload indicator, Settings and Disconnect', (

@@ -12,8 +12,10 @@ import 'package:shutterlink/feature/connect/connect_cubit.dart';
 import 'package:shutterlink/feature/connect/connect_screen.dart';
 import 'package:shutterlink/feature/connect/connection_supervisor.dart';
 import 'package:shutterlink/feature/download/download_cubit.dart';
+import 'package:shutterlink/feature/download/download_sheet.dart';
 import 'package:shutterlink/feature/download/download_state.dart';
 import 'package:shutterlink/feature/gallery/gallery_screen.dart';
+import 'package:shutterlink/feature/gallery/photo_group.dart';
 import 'package:shutterlink/feature/gallery/thumbnail_tile.dart';
 import 'package:shutterlink/feature/intervalometer/intervalometer_cubit.dart';
 import 'package:shutterlink/feature/live_share/live_share_screen.dart';
@@ -24,6 +26,8 @@ import 'package:shutterlink/feature/mode/mode_picker_screen.dart';
 import 'package:shutterlink/feature/mode/operating_mode.dart';
 import 'package:shutterlink/feature/mode/reconnecting_overlay.dart';
 import 'package:shutterlink/feature/preview/preview_screen.dart';
+import 'package:shutterlink/feature/remote_shooting/remote_shooting_cubit.dart';
+import 'package:shutterlink/feature/remote_shooting/remote_shooting_screen.dart';
 import 'package:shutterlink/feature/sessions/sessions_upload_cubit.dart';
 import 'package:shutterlink/feature/settings/sessions_setup_screen.dart';
 import 'package:shutterlink/feature/settings/settings_cubit.dart';
@@ -39,6 +43,7 @@ import 'package:shutterlink/upload/provider_preset.dart';
 import 'package:shutterlink/usb/usb_camera_platform.dart';
 
 import '../../fakes/fake_camera_client.dart';
+import '../../fakes/fake_remote_control.dart';
 import '../../fakes/fake_usb_camera_source.dart';
 import '../../fakes/fake_usb_camera_watcher.dart';
 import '../../fakes/recording_binder.dart' show unreachable;
@@ -116,7 +121,7 @@ void main() {
   BuildContext home(WidgetTester tester) =>
       tester.element(find.byType(Navigator).first);
 
-  testWidgets('a connect shows the picker with all three modes', (
+  testWidgets('a connect shows the picker with the modes the camera offers', (
     tester,
   ) async {
     answers.add(FakeCameraClient(photos(1)));
@@ -127,7 +132,10 @@ void main() {
 
     expect(find.byType(ModePickerScreen), findsOneWidget);
     for (final mode in OperatingMode.values) {
-      expect(find.text(mode.label), findsOneWidget);
+      expect(
+        find.text(mode.label),
+        mode == OperatingMode.remoteShooting ? findsNothing : findsOneWidget,
+      );
     }
     expect(find.byType(GalleryScreen), findsNothing);
   });
@@ -721,6 +729,161 @@ void main() {
       tester,
       () => download.state.status == DownloadStatus.completed,
     );
+  });
+
+  group('Remote', () {
+    FakeCameraClient remoteCamera(int count, {int? disconnectAfterChunks}) =>
+        FakeCameraClient(
+          photos(count),
+          disconnectAfterChunks: disconnectAfterChunks,
+        )..remoteControl = FakeRemoteControl();
+
+    Future<void> connectAndRemote(WidgetTester tester) async {
+      await tester.tap(connectScreenButton);
+      await tester.pumpAndSettle();
+      await pick(tester, OperatingMode.remoteShooting);
+    }
+
+    Future<void> dropAndReconnect(
+      WidgetTester tester,
+      FakeCameraClient dead,
+    ) async {
+      dead.simulateDisconnect();
+      await tester.pump();
+      await tester.pump();
+      expect(overlay, findsOneWidget);
+      await tester.pump(retryDelay);
+      await pumpUntil(tester, () => overlay.evaluate().isEmpty);
+    }
+
+    Key? remoteKey(WidgetTester tester) => tester
+        .widget<RemoteShootingScreen>(find.byType(RemoteShootingScreen))
+        .key;
+
+    DownloadCubit downloads(WidgetTester tester) =>
+        home(tester).read<DownloadCubit>();
+
+    testWidgets('a reconnect swaps the screen for the new client', (
+      tester,
+    ) async {
+      final first = remoteCamera(1);
+      final second = remoteCamera(1);
+      answers.addAll([first, second]);
+      await pumpApp(tester);
+      await connectAndRemote(tester);
+      expect(find.byType(RemoteShootingScreen), findsOneWidget);
+      expect(remoteKey(tester), ObjectKey(first));
+
+      await dropAndReconnect(tester, first);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(RemoteShootingScreen), findsOneWidget);
+      expect(remoteKey(tester), ObjectKey(second));
+      expect(
+        home(tester).read<ModeCubit>().state,
+        OperatingMode.remoteShooting,
+      );
+    });
+
+    testWidgets('a reconnect to a camera without a remote leaves Remote', (
+      tester,
+    ) async {
+      final first = remoteCamera(1);
+      answers.addAll([first, FakeCameraClient(photos(1))]);
+      await pumpApp(tester);
+      await connectAndRemote(tester);
+
+      await dropAndReconnect(tester, first);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(RemoteShootingScreen), findsNothing);
+      expect(find.byType(ModePickerScreen), findsOneWidget);
+      expect(home(tester).read<ModeCubit>().state, isNull);
+      expect(find.text(OperatingMode.remoteShooting.label), findsNothing);
+    });
+
+    testWidgets('a paused Remote download resumes on the new client', (
+      tester,
+    ) async {
+      final first = remoteCamera(2, disconnectAfterChunks: 1);
+      final second = remoteCamera(2);
+      answers.addAll([first, second]);
+      final dependencies = await pumpApp(tester);
+      await connectAndRemote(tester);
+      final download = downloads(tester);
+
+      unawaited(
+        download.start(
+          first,
+          groupPhotos(first.objects),
+          DownloadFormat.jpeg,
+          chunkSize: remoteDownloadChunkSize,
+          origin: DownloadOrigin.remote,
+        ),
+      );
+      await pumpUntil(
+        tester,
+        () => download.state.status == DownloadStatus.paused,
+      );
+      await tester.pump(retryDelay);
+      await pumpUntil(
+        tester,
+        () => download.state.status == DownloadStatus.completed,
+      );
+
+      final chunkSizes = second.downloadChunkSizes.values.expand((s) => s);
+      expect(chunkSizes, isNotEmpty);
+      expect(chunkSizes, everyElement(remoteDownloadChunkSize));
+      expect(download.origin, DownloadOrigin.remote);
+      final saver = dependencies.photoSaver as RecordingPhotoSaver;
+      expect(saver.saved, hasLength(2));
+    });
+
+    testWidgets('a paused Browse download stays paused in Remote and is not '
+        'resumed back in Browse', (tester) async {
+      final first = remoteCamera(2, disconnectAfterChunks: 1);
+      final second = remoteCamera(2);
+      answers.addAll([first, second]);
+      final dependencies = await pumpApp(tester);
+      await connectAndRemote(tester);
+      final download = downloads(tester);
+
+      unawaited(
+        download.start(first, groupPhotos(first.objects), DownloadFormat.jpeg),
+      );
+      await pumpUntil(
+        tester,
+        () => download.state.status == DownloadStatus.paused,
+      );
+      await tester.pump(retryDelay);
+      await pumpUntil(tester, () => overlay.evaluate().isEmpty);
+      await tester.pumpAndSettle();
+
+      expect(download.state.status, DownloadStatus.paused);
+      expect(download.origin, DownloadOrigin.browse);
+      expect(second.requestedOffsets, isEmpty);
+      expect(find.text(RemoteShootingScreen.browsePausedText), findsOneWidget);
+
+      await tester.tap(find.byTooltip(ModeBackButton.tooltip));
+      await tester.pumpAndSettle();
+      await pick(tester, OperatingMode.browse);
+      expect(find.byType(GalleryScreen), findsOneWidget);
+      expect(download.state.status, DownloadStatus.paused);
+      expect(second.requestedOffsets, isEmpty);
+
+      // A manual Resume from the download sheet.
+      await tester.tap(find.text('Download paused – tap to resume'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DownloadSheet), findsOneWidget);
+      await tester.tap(find.text('Resume'));
+      await pumpUntil(
+        tester,
+        () => download.state.status == DownloadStatus.completed,
+      );
+      expect(second.requestedOffsets, isNotEmpty);
+      final saver = dependencies.photoSaver as RecordingPhotoSaver;
+      expect(saver.saved, hasLength(2));
+    });
   });
 
   group('over USB', () {

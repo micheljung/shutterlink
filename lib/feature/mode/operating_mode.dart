@@ -16,6 +16,11 @@ enum OperatingMode {
     'Live Share',
     'Share new shots with guests through a QR code.',
     Icons.qr_code_2,
+  ),
+  remoteShooting(
+    'Remote',
+    'Live view, focus and shoot from this phone.',
+    Icons.camera_outlined,
   );
 
   const OperatingMode(this.label, this.description, this.icon);
