@@ -89,7 +89,7 @@ void main() {
   test('backing out of the camera adds nothing', () async {
     camera.shot = null;
 
-    expect(await remote.trigger(), TriggerResult.afFailed);
+    expect(await remote.trigger(), TriggerResult.cancelled);
     await pumpEventQueue();
 
     expect(added, isEmpty);
