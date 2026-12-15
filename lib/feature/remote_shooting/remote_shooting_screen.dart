@@ -160,8 +160,8 @@ class _LatestShot extends StatelessWidget {
 }
 
 /// Download for the latest shot, with the download that runs or waits.
-/// While another origin's batch runs or is paused, Download stays enabled
-/// and its tap does nothing: [DownloadCubit.start] leaves that batch alone.
+/// Download is enabled only while [DownloadCubit.accepts] a Remote batch,
+/// so not while any batch runs or another origin's batch is paused.
 class _DownloadRow extends StatelessWidget {
   const _DownloadRow({
     required this.client,
@@ -209,7 +209,7 @@ class _DownloadRow extends StatelessWidget {
         _DownloadButton(
           client: client,
           state: state,
-          enabled: attached && !(remote && download.isActive),
+          enabled: attached && downloads.accepts(DownloadOrigin.remote),
         ),
       ],
     );
