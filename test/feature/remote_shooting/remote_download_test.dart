@@ -104,12 +104,14 @@ void main() {
       chunks.length,
       (FakePtpDevice.largeSize / remoteDownloadChunkSize).ceil(),
     );
-    // Frames go on between the chunks, not only before or after them.
-    final framesBetween = ops
-        .sublist(chunks.first, chunks.last)
-        .where((op) => op == CanonEosOperation.getViewFinderData)
-        .length;
-    expect(framesBetween, greaterThanOrEqualTo(chunks.length - 1));
+    // A frame goes between every two chunks, not only before or after them.
+    for (var i = 1; i < chunks.length; i++) {
+      expect(
+        ops.sublist(chunks[i - 1], chunks[i]),
+        contains(CanonEosOperation.getViewFinderData),
+        reason: 'no frame between chunks ${i - 1} and $i',
+      );
+    }
     expect(framesDuring, greaterThan(0));
   });
 }
