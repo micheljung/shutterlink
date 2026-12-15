@@ -425,8 +425,7 @@ void main() {
     expect(saver.saved, [(jpeg: 'IMG_0040.JPG', raw: null)]);
   });
 
-  testWidgets('a paused Remote download offers Resume, and Download starts '
-      'anew', (tester) async {
+  testWidgets('a paused Remote download offers Resume only', (tester) async {
     client = FakeCameraClient([
       cameraObject(1, 'IMG_0001.JPG'),
     ], disconnectAfterChunks: 1)..remoteControl = remote;
@@ -441,6 +440,6 @@ void main() {
 
     expect(find.text(RemoteShootingScreen.remotePausedText), findsOneWidget);
     expect(button(RemoteShootingScreen.resumeLabel), findsOneWidget);
-    expect(enabled(tester, RemoteShootingScreen.downloadLabel), isTrue);
+    expect(enabled(tester, RemoteShootingScreen.downloadLabel), isFalse);
   });
 }
