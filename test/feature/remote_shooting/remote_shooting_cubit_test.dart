@@ -184,6 +184,49 @@ void main() {
     expect(client.downloadChunkSizes[2], isNotEmpty);
   });
 
+  group('a thumbnail that fails', () {
+    /// Shoots IMG_0002 in fake time; the thumbnail fails [failures] times.
+    void shootWithFailures(FakeAsync async, int failures) {
+      client.failThumbnails = failures;
+      unawaited(start());
+      async.flushMicrotasks();
+      client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+      client.emitAdded(2);
+      async.flushMicrotasks();
+    }
+
+    test('is tried once more after a delay', () {
+      fakeAsync((async) {
+        shootWithFailures(async, 1);
+        expect(client.thumbnailRequests, [2]);
+        expect(cubit.state.thumbnail, isNull);
+        expect(cubit.state.thumbnailFailed, isFalse);
+
+        async.elapse(RemoteShootingCubit.thumbnailRetryDelay);
+
+        expect(client.thumbnailRequests, [2, 2]);
+        expect(cubit.state.thumbnail, Uint8List.fromList([2]));
+        expect(cubit.state.thumbnailFailed, isFalse);
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('twice shows as failed and is not asked again', () {
+      fakeAsync((async) {
+        shootWithFailures(async, 2);
+
+        async.elapse(RemoteShootingCubit.thumbnailRetryDelay * 3);
+
+        expect(client.thumbnailRequests, [2, 2]);
+        expect(cubit.state.thumbnail, isNull);
+        expect(cubit.state.thumbnailFailed, isTrue);
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+  });
+
   test('closing stops a CR3 preview load', () async {
     await start();
     final raw = cameraObject(2, 'IMG_0002.CR3', size: fakeCr3().length);
