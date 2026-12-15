@@ -67,6 +67,9 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   /// the RAW of a RAW+JPEG shot.
   static const defaultSettleDelay = Duration(seconds: 1);
 
+  /// How long after a failed baseline the next one is taken.
+  static const baselineRetryDelay = Duration(seconds: 2);
+
   final CameraClient _client;
   final Duration _settleDelay;
   final Duration _detectorInterval;
@@ -76,21 +79,34 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   StreamSubscription<int>? _handles;
   StreamSubscription<void>? _captures;
   Timer? _settle;
+  Timer? _baselineRetry;
   bool _started = false;
   bool _loadingThumbnail = false;
 
   RemoteControl get _remote => _client.remoteControl!;
 
   /// Takes what is on the newest folder now as the baseline and starts
-  /// watching for shots. Without a baseline, as on a camera that is gone,
-  /// no shot is followed.
+  /// watching for shots. A baseline that fails is taken again after
+  /// [baselineRetryDelay]; on a camera that is gone, no shot is followed.
   Future<void> start() async {
     if (_started) return;
     _started = true;
+    await _takeBaseline();
+  }
+
+  Future<void> _takeBaseline() async {
     final Set<int> baseline;
     try {
       baseline = {...await _client.newestFolderHandles()};
+    } on CameraDisconnectedException {
+      return;
     } on Exception {
+      if (!isClosed) {
+        _baselineRetry = Timer(
+          baselineRetryDelay,
+          () => unawaited(_takeBaseline()),
+        );
+      }
       return;
     }
     if (isClosed) return;
@@ -202,6 +218,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   @override
   Future<void> close() async {
     _settle?.cancel();
+    _baselineRetry?.cancel();
     // Stops the detector's timer before the first await.
     final detector = _detector?.close();
     await _handles?.cancel();
