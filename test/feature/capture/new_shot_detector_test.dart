@@ -203,4 +203,54 @@ void main() {
 
     expect(client.diffs, 2);
   });
+
+  group('requestDiff', () {
+    test('when idle diffs at once', () async {
+      final live = detector(
+        baseline: {1, 2},
+        interval: const Duration(days: 1),
+      );
+      client.objects.add(cameraObject(3, 'IMG_0003.JPG'));
+
+      live.requestDiff();
+      expect(client.diffs, 1);
+      await pumpEventQueue();
+
+      expect(emitted, [3]);
+    });
+
+    test('during a running diff causes exactly one more pass', () async {
+      final gate = client.diffGate = Completer<void>();
+      final live = detector(
+        baseline: {1, 2},
+        interval: const Duration(days: 1),
+      );
+      live.requestDiff();
+      expect(client.diffs, 1);
+
+      client.objects.add(cameraObject(3, 'IMG_0003.JPG'));
+      live
+        ..requestDiff()
+        ..requestDiff();
+      await pumpEventQueue();
+      expect(client.diffs, 1);
+
+      client.diffGate = null;
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(client.diffs, 2);
+      expect(emitted, [3, 3]);
+    });
+
+    test('after close does nothing', () async {
+      final live = detector(interval: const Duration(days: 1));
+      await live.close();
+
+      live.requestDiff();
+      await pumpEventQueue();
+
+      expect(client.diffs, 0);
+    });
+  });
 }

@@ -71,6 +71,10 @@ class NewShotDetector {
   /// while it was busy can run now.
   void notifyIdle() => _drain();
 
+  /// Diffs the newest folder now, as after a remote release. One landing
+  /// while a diff runs makes exactly one more pass once that diff is done.
+  void requestDiff() => _trigger();
+
   Future<void> close() async {
     _closed = true;
     _timer?.cancel();
