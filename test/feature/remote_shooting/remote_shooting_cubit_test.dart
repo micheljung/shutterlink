@@ -184,6 +184,27 @@ void main() {
     expect(client.downloadChunkSizes[2], isNotEmpty);
   });
 
+  test('closing stops a CR3 preview load', () async {
+    await start();
+    final raw = cameraObject(2, 'IMG_0002.CR3', size: fakeCr3().length);
+    final gate = client.chunkGate = Completer<void>();
+    client
+      ..objects.add(raw)
+      ..contentOverrides[2] = fakeCr3();
+    client.emitAdded(2);
+    await pumpEventQueue();
+    final token = client.downloadTokens[2]!.single!;
+
+    final closing = cubit.close();
+    expect(token.isCancelled, isTrue);
+    gate.complete();
+    await closing;
+    await pumpEventQueue();
+
+    expect(client.requestedOffsets[2], hasLength(1));
+    expect(cubit.state.thumbnail, isNull);
+  });
+
   test('a CR3 without a preview leaves the JPEG to bring one', () async {
     await start();
     client.objects.addAll([
