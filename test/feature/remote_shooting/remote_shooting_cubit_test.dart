@@ -1,0 +1,246 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shutterlink/feature/remote_shooting/remote_shooting_cubit.dart';
+import 'package:shutterlink/ptp/remote_control.dart';
+import 'package:shutterlink/ptpip/camera_client.dart';
+
+import '../../fakes/fake_camera_client.dart';
+import '../../fakes/fake_cr3.dart';
+import '../../fakes/fake_remote_control.dart';
+
+class _CountingClient extends FakeCameraClient {
+  _CountingClient(super.objects);
+
+  int diffs = 0;
+  Object? failBaseline;
+  final failInfo = <int>{};
+
+  @override
+  Future<List<int>> newestFolderHandles() async {
+    diffs++;
+    final failure = failBaseline;
+    failBaseline = null;
+    if (failure != null) throw failure;
+    return super.newestFolderHandles();
+  }
+
+  @override
+  Future<CameraObject?> objectInfo(int handle) async {
+    if (failInfo.remove(handle)) throw const PtpResponseException(0x1008, 0);
+    return super.objectInfo(handle);
+  }
+}
+
+const _settle = Duration(milliseconds: 40);
+
+void main() {
+  late _CountingClient client;
+  late FakeRemoteControl remote;
+  late RemoteShootingCubit cubit;
+
+  setUp(() {
+    client = _CountingClient([cameraObject(1, 'IMG_0001.JPG')]);
+    remote = FakeRemoteControl();
+    client.remoteControl = remote;
+  });
+
+  tearDown(() => cubit.close());
+
+  Future<void> start() async {
+    cubit = RemoteShootingCubit(
+      client,
+      settleDelay: _settle,
+      detectorInterval: const Duration(days: 1),
+    );
+    await cubit.start();
+  }
+
+  /// Puts [object] on the card when the next release fires.
+  void shootsInto(CameraObject object) =>
+      remote.onFired = () => client.objects.add(object);
+
+  test('photos on the card before Remote opened are no shots', () async {
+    await start();
+    client.emitStorageChanged();
+    await pumpEventQueue();
+
+    expect(cubit.state.latest, isNull);
+    expect(client.diffs, 2);
+  });
+
+  test('a fired trigger diffs at once and shows the shot', () async {
+    await start();
+    shootsInto(cameraObject(2, 'IMG_0002.JPG'));
+
+    expect(await cubit.trigger(), TriggerResult.fired);
+    await pumpEventQueue();
+
+    expect(cubit.state.triggering, isFalse);
+    expect(cubit.state.latest?.jpeg?.handle, 2);
+    expect(cubit.state.thumbnail, Uint8List.fromList([2]));
+    expect(client.thumbnailRequests, [2]);
+    expect(client.thumbnailUrgency, [true]);
+  });
+
+  test('a trigger that takes nothing does not diff', () async {
+    await start();
+    final diffs = client.diffs;
+
+    remote.results.addAll([TriggerResult.afFailed, TriggerResult.busy]);
+    expect(await cubit.trigger(), TriggerResult.afFailed);
+    expect(await cubit.trigger(), TriggerResult.busy);
+    await pumpEventQueue();
+
+    expect(client.diffs, diffs);
+  });
+
+  test('a running trigger shows, and a failing one ends', () async {
+    await start();
+    final gate = remote.triggerGate = Completer<void>();
+    remote.failure = const CameraDisconnectedException();
+
+    final triggering = cubit.trigger();
+    await pumpEventQueue();
+    expect(cubit.state.triggering, isTrue);
+
+    gate.complete();
+    await expectLater(triggering, throwsA(isA<CameraDisconnectedException>()));
+    expect(cubit.state.triggering, isFalse);
+  });
+
+  test('a capture the camera reports diffs at once', () async {
+    await start();
+    client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+
+    remote.emitCaptureStarted();
+    await pumpEventQueue();
+
+    expect(cubit.state.latest?.jpeg?.handle, 2);
+  });
+
+  test('an added object shows without a diff', () async {
+    await start();
+    final diffs = client.diffs;
+    client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+
+    client.emitAdded(2);
+    await pumpEventQueue();
+
+    expect(cubit.state.latest?.jpeg?.handle, 2);
+    expect(client.diffs, diffs);
+  });
+
+  test('RAW+JPEG: one shot, the JPEG thumbnail, Download once both are '
+      'seen', () async {
+    await start();
+    client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+    client.emitAdded(2);
+    await pumpEventQueue();
+    expect(cubit.state.downloadable, isFalse);
+
+    client.objects.add(cameraObject(3, 'IMG_0002.CR3'));
+    client.emitAdded(3);
+    await pumpEventQueue();
+
+    final latest = cubit.state.latest!;
+    expect(latest.jpeg?.handle, 2);
+    expect(latest.raw?.handle, 3);
+    expect(cubit.state.downloadable, isTrue);
+    expect(cubit.state.thumbnail, Uint8List.fromList([2]));
+    expect(client.thumbnailRequests, [2]);
+  });
+
+  test('a single part enables Download once no other part came', () async {
+    await start();
+    client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+    client.emitAdded(2);
+    await pumpEventQueue();
+    expect(cubit.state.downloadable, isFalse);
+
+    await Future<void>.delayed(_settle * 2);
+
+    expect(cubit.state.downloadable, isTrue);
+  });
+
+  test('a CR3 first shows its embedded preview', () async {
+    await start();
+    final raw = cameraObject(2, 'IMG_0002.CR3', size: fakeCr3().length);
+    client
+      ..objects.add(raw)
+      ..contentOverrides[2] = fakeCr3();
+
+    client.emitAdded(2);
+    await pumpEventQueue();
+
+    expect(cubit.state.thumbnail, Uint8List.fromList(fakePreviewJpeg));
+    expect(client.thumbnailRequests, isEmpty);
+    expect(client.downloadChunkSizes[2], isNotEmpty);
+  });
+
+  test('a CR3 without a preview leaves the JPEG to bring one', () async {
+    await start();
+    client.objects.addAll([
+      cameraObject(2, 'IMG_0002.CR3'),
+      cameraObject(3, 'IMG_0002.JPG'),
+    ]);
+
+    client.emitAdded(2);
+    await pumpEventQueue();
+    expect(cubit.state.thumbnail, isNull);
+
+    client.emitAdded(3);
+    await pumpEventQueue();
+    expect(cubit.state.thumbnail, Uint8List.fromList([3]));
+  });
+
+  test('a new shot replaces the latest', () async {
+    await start();
+    client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+    client.emitAdded(2);
+    await Future<void>.delayed(_settle * 2);
+    expect(cubit.state.downloadable, isTrue);
+
+    client.objects.add(cameraObject(3, 'IMG_0003.JPG'));
+    client.emitAdded(3);
+    await pumpEventQueue();
+
+    expect(cubit.state.latest?.jpeg?.handle, 3);
+    expect(cubit.state.downloadable, isFalse);
+    expect(cubit.state.thumbnail, Uint8List.fromList([3]));
+  });
+
+  test('a failed object info is retried on the next diff', () async {
+    await start();
+    client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+    client.failInfo.add(2);
+
+    client.emitStorageChanged();
+    await pumpEventQueue();
+    expect(cubit.state.latest, isNull);
+
+    client.emitStorageChanged();
+    await pumpEventQueue();
+    expect(cubit.state.latest?.jpeg?.handle, 2);
+  });
+
+  test('a camera that fails the baseline follows no shot', () async {
+    client.failBaseline = const CameraDisconnectedException();
+    await start();
+    client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+
+    expect(await cubit.trigger(), TriggerResult.fired);
+    client.emitAdded(2);
+    await pumpEventQueue();
+
+    expect(cubit.state.latest, isNull);
+  });
+
+  test('start runs once', () async {
+    await start();
+    await cubit.start();
+
+    expect(client.diffs, 1);
+  });
+}
