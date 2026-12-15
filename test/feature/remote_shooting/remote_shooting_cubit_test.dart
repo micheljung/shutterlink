@@ -157,16 +157,21 @@ void main() {
     expect(client.thumbnailRequests, [2]);
   });
 
-  test('a single part enables Download once no other part came', () async {
-    await start();
-    client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
-    client.emitAdded(2);
-    await pumpEventQueue();
-    expect(cubit.state.downloadable, isFalse);
+  test('a single part enables Download once no other part came', () {
+    fakeAsync((async) {
+      unawaited(start());
+      async.flushMicrotasks();
+      client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+      client.emitAdded(2);
+      async.elapse(_settle - const Duration(milliseconds: 1));
+      expect(cubit.state.downloadable, isFalse);
 
-    await Future<void>.delayed(_settle * 2);
+      async.elapse(const Duration(milliseconds: 1));
 
-    expect(cubit.state.downloadable, isTrue);
+      expect(cubit.state.downloadable, isTrue);
+      unawaited(cubit.close());
+      async.flushMicrotasks();
+    });
   });
 
   test('a CR3 first shows its embedded preview', () async {
@@ -264,20 +269,25 @@ void main() {
     expect(cubit.state.thumbnail, Uint8List.fromList([3]));
   });
 
-  test('a new shot replaces the latest', () async {
-    await start();
-    client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
-    client.emitAdded(2);
-    await Future<void>.delayed(_settle * 2);
-    expect(cubit.state.downloadable, isTrue);
+  test('a new shot replaces the latest', () {
+    fakeAsync((async) {
+      unawaited(start());
+      async.flushMicrotasks();
+      client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+      client.emitAdded(2);
+      async.elapse(_settle);
+      expect(cubit.state.downloadable, isTrue);
 
-    client.objects.add(cameraObject(3, 'IMG_0003.JPG'));
-    client.emitAdded(3);
-    await pumpEventQueue();
+      client.objects.add(cameraObject(3, 'IMG_0003.JPG'));
+      client.emitAdded(3);
+      async.flushMicrotasks();
 
-    expect(cubit.state.latest?.jpeg?.handle, 3);
-    expect(cubit.state.downloadable, isFalse);
-    expect(cubit.state.thumbnail, Uint8List.fromList([3]));
+      expect(cubit.state.latest?.jpeg?.handle, 3);
+      expect(cubit.state.downloadable, isFalse);
+      expect(cubit.state.thumbnail, Uint8List.fromList([3]));
+      unawaited(cubit.close());
+      async.flushMicrotasks();
+    });
   });
 
   test('a failed object info is retried on the next diff', () async {
