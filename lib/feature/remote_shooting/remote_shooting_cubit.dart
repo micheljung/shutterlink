@@ -164,16 +164,20 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
     }
     if (object == null || isClosed) return;
     final current = state.latest;
-    final group =
-        groupPhotos([...?current?.filesFor(DownloadFormat.both), object])
-            .firstWhere(
-              (group) => group.filesFor(DownloadFormat.both).contains(object),
-            );
+    // Newest first, so an older shot resolved late is not the first.
+    final groups = groupPhotos([
+      ...?current?.filesFor(DownloadFormat.both),
+      object,
+    ]);
+    final group = groups.firstWhere(
+      (group) => group.filesFor(DownloadFormat.both).contains(object),
+    );
     final sameShot =
         current != null &&
         current
             .filesFor(DownloadFormat.both)
             .any(group.filesFor(DownloadFormat.both).contains);
+    if (current != null && !sameShot && groups.first != group) return;
     final complete = group.jpeg != null && group.raw != null;
     _settle?.cancel();
     if (!complete) {
