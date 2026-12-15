@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shutterlink/feature/remote_shooting/remote_shooting_cubit.dart';
 import 'package:shutterlink/ptp/remote_control.dart';
@@ -46,7 +47,9 @@ void main() {
     client.remoteControl = remote;
   });
 
-  tearDown(() => cubit.close());
+  tearDown(() async {
+    if (!cubit.isClosed) await cubit.close();
+  });
 
   Future<void> start() async {
     cubit = RemoteShootingCubit(
@@ -225,16 +228,54 @@ void main() {
     expect(cubit.state.latest?.jpeg?.handle, 2);
   });
 
-  test('a camera that fails the baseline follows no shot', () async {
-    client.failBaseline = const CameraDisconnectedException();
-    await start();
-    client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+  test('a camera that fails the baseline follows no shot', () {
+    fakeAsync((async) {
+      client.failBaseline = const CameraDisconnectedException();
+      unawaited(start());
+      async.flushMicrotasks();
+      client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
 
-    expect(await cubit.trigger(), TriggerResult.fired);
-    client.emitAdded(2);
-    await pumpEventQueue();
+      unawaited(cubit.trigger());
+      client.emitAdded(2);
+      async.elapse(RemoteShootingCubit.baselineRetryDelay * 2);
 
-    expect(cubit.state.latest, isNull);
+      expect(cubit.state.latest, isNull);
+      expect(client.diffs, 1);
+      unawaited(cubit.close());
+      async.flushMicrotasks();
+    });
+  });
+
+  test('a baseline that fails for a moment is taken again', () {
+    fakeAsync((async) {
+      client.failBaseline = const PtpResponseException(0x2019, 0);
+      unawaited(start());
+      async.flushMicrotasks();
+      expect(client.diffs, 1);
+
+      async.elapse(RemoteShootingCubit.baselineRetryDelay);
+      expect(client.diffs, 2);
+      client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+      client.emitAdded(2);
+      async.flushMicrotasks();
+
+      expect(cubit.state.latest?.jpeg?.handle, 2);
+      unawaited(cubit.close());
+      async.flushMicrotasks();
+    });
+  });
+
+  test('closing stops a pending baseline retry', () {
+    fakeAsync((async) {
+      client.failBaseline = const PtpResponseException(0x2019, 0);
+      unawaited(start());
+      async.flushMicrotasks();
+      unawaited(cubit.close());
+      async.flushMicrotasks();
+
+      async.elapse(RemoteShootingCubit.baselineRetryDelay * 2);
+      expect(client.diffs, 1);
+    });
   });
 
   test('start runs once', () async {
