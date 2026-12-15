@@ -87,6 +87,10 @@ enum TriggerResult {
 
   /// The camera was still busy, e.g. saving the last shot.
   busy,
+
+  /// The person backed out before a shot was taken, as from the demo's
+  /// phone camera. Nothing went wrong.
+  cancelled,
 }
 
 /// Remote shooting on one connected camera. Valid for the session it came

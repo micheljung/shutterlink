@@ -96,6 +96,7 @@ class _RemoteShootingView extends StatelessWidget {
         TriggerResult.fired => null,
         TriggerResult.afFailed => RemoteShootingScreen.notTakenText,
         TriggerResult.busy => RemoteShootingScreen.busyText,
+        TriggerResult.cancelled => null,
       };
     } on CameraDisconnectedException {
       // The reconnect overlay says what happened.

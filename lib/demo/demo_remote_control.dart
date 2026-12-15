@@ -45,7 +45,7 @@ class DemoRemoteControl implements RemoteControl {
 
   /// Opens the phone's camera and puts the photo on the card as a new shot.
   /// Backing out of the camera takes nothing, which reads as
-  /// [TriggerResult.afFailed]. The system camera sends the app to the
+  /// [TriggerResult.cancelled]. The system camera sends the app to the
   /// background, so [close] and [open] may run meanwhile; the shot is still
   /// added. A failing camera or file throws, as from
   /// [PhoneCamera.takePhoto] and [DemoCameraClient.addShot].
@@ -55,7 +55,7 @@ class DemoRemoteControl implements RemoteControl {
     _taking = true;
     try {
       final shot = await _camera.takePhoto();
-      if (shot == null) return TriggerResult.afFailed;
+      if (shot == null) return TriggerResult.cancelled;
       await _client.addShot(shot);
       return TriggerResult.fired;
     } finally {

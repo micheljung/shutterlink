@@ -258,6 +258,17 @@ void main() {
     });
   }
 
+  testWidgets('a cancelled trigger says nothing', (tester) async {
+    remote.results.add(TriggerResult.cancelled);
+    await pumpScreen(tester);
+
+    await tester.tap(find.text(RemoteShootingScreen.shutterLabel));
+    await tester.pump();
+
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text(RemoteShootingScreen.noShotText), findsOneWidget);
+  });
+
   testWidgets('a failing trigger says so', (tester) async {
     remote.failure = const PtpResponseException(0x9128, 0x2002);
     await pumpScreen(tester);
