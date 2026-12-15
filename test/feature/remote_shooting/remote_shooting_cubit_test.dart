@@ -16,11 +16,13 @@ class _CountingClient extends FakeCameraClient {
 
   int diffs = 0;
   Object? failBaseline;
+  Completer<void>? baselineGate;
   final failInfo = <int>{};
 
   @override
   Future<List<int>> newestFolderHandles() async {
     diffs++;
+    await baselineGate?.future;
     final failure = failBaseline;
     failBaseline = null;
     if (failure != null) throw failure;
@@ -276,6 +278,22 @@ void main() {
       async.elapse(RemoteShootingCubit.baselineRetryDelay * 2);
       expect(client.diffs, 1);
     });
+  });
+
+  test('closing while the baseline is taken starts no detector', () async {
+    final gate = client.baselineGate = Completer<void>();
+    final starting = start();
+    await pumpEventQueue();
+
+    final closing = cubit.close();
+    gate.complete();
+    await Future.wait([starting, closing]);
+    client.baselineGate = null;
+
+    client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+    client.emitStorageChanged();
+    await pumpEventQueue();
+    expect(client.diffs, 1);
   });
 
   test('start runs once', () async {

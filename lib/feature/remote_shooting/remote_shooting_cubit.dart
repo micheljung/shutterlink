@@ -81,6 +81,9 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   Timer? _settle;
   Timer? _baselineRetry;
   bool _started = false;
+
+  /// [close] has begun; [isClosed] turns true only once it is done.
+  bool _closing = false;
   bool _loadingThumbnail = false;
 
   RemoteControl get _remote => _client.remoteControl!;
@@ -89,7 +92,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   /// watching for shots. A baseline that fails is taken again after
   /// [baselineRetryDelay]; on a camera that is gone, no shot is followed.
   Future<void> start() async {
-    if (_started) return;
+    if (_started || _closing) return;
     _started = true;
     await _takeBaseline();
   }
@@ -101,7 +104,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
     } on CameraDisconnectedException {
       return;
     } on Exception {
-      if (!isClosed) {
+      if (!_closing) {
         _baselineRetry = Timer(
           baselineRetryDelay,
           () => unawaited(_takeBaseline()),
@@ -109,7 +112,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
       }
       return;
     }
-    if (isClosed) return;
+    if (_closing) return;
     final detector = _detector = NewShotDetector(
       client: _client,
       baseline: baseline,
@@ -217,6 +220,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
 
   @override
   Future<void> close() async {
+    _closing = true;
     _settle?.cancel();
     _baselineRetry?.cancel();
     // Stops the detector's timer before the first await.
