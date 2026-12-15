@@ -175,11 +175,31 @@ void main() {
     expect(remote.triggers, 1);
     expect(find.text(RemoteShootingScreen.noShotText), findsNothing);
     expect(find.bySemanticsLabel('IMG_0002'), findsOneWidget);
+    expect(find.byType(Image), findsOneWidget);
     expect(client.thumbnailUrgency, [true]);
     expect(enabled(tester, RemoteShootingScreen.downloadLabel), isFalse);
 
     await tester.pump(RemoteShootingCubit.defaultSettleDelay);
     expect(enabled(tester, RemoteShootingScreen.downloadLabel), isTrue);
+  });
+
+  testWidgets('a shot shows its name while its thumbnail loads', (
+    tester,
+  ) async {
+    final gate = client.thumbnailGate = Completer<void>();
+    await pumpScreen(tester);
+
+    await tester.tap(find.text(RemoteShootingScreen.shutterLabel));
+    await tester.pump();
+
+    expect(find.text('IMG_0002'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
+
+    gate.complete();
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(Image), findsOneWidget);
   });
 
   testWidgets('the shutter is off while a trigger runs', (tester) async {
