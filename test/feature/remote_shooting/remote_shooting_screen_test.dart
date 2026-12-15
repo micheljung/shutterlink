@@ -347,7 +347,7 @@ void main() {
     );
   });
 
-  testWidgets('Browse download running: a Remote tap shows it is blocked', (
+  testWidgets('Browse download running: Download is off and says why', (
     tester,
   ) async {
     final browse = FakeCameraClient([cameraObject(40, 'IMG_0040.JPG')])
@@ -361,6 +361,7 @@ void main() {
 
     expect(find.text(RemoteShootingScreen.otherDownloadText), findsOneWidget);
     expect(find.text(RemoteShootingScreen.liveViewReducedText), findsNothing);
+    expect(enabled(tester, RemoteShootingScreen.downloadLabel), isFalse);
     await tester.tap(find.text(RemoteShootingScreen.downloadLabel));
     await tester.pump();
 
@@ -377,8 +378,8 @@ void main() {
     );
   });
 
-  testWidgets('Browse download paused: a Remote tap keeps it, and Resume '
-      'continues it', (tester) async {
+  testWidgets('Browse download paused: Download is off, the batch stays, '
+      'and Resume continues it', (tester) async {
     await pumpScreen(tester);
     await pausedBrowseBatch(tester);
     final partial = partialFiles();
@@ -386,6 +387,7 @@ void main() {
     await shoot(tester);
 
     expect(find.text(RemoteShootingScreen.browsePausedText), findsOneWidget);
+    expect(enabled(tester, RemoteShootingScreen.downloadLabel), isFalse);
     await tester.tap(find.text(RemoteShootingScreen.downloadLabel));
     await tester.runAsync(pumpEventQueue);
     await tester.pump();
@@ -412,7 +414,8 @@ void main() {
     expect(saver.saved, [(jpeg: 'IMG_0040.JPG', raw: null)]);
   });
 
-  testWidgets('a paused Remote download offers Resume', (tester) async {
+  testWidgets('a paused Remote download offers Resume, and Download starts '
+      'anew', (tester) async {
     client = FakeCameraClient([
       cameraObject(1, 'IMG_0001.JPG'),
     ], disconnectAfterChunks: 1)..remoteControl = remote;
@@ -427,6 +430,6 @@ void main() {
 
     expect(find.text(RemoteShootingScreen.remotePausedText), findsOneWidget);
     expect(button(RemoteShootingScreen.resumeLabel), findsOneWidget);
-    expect(enabled(tester, RemoteShootingScreen.downloadLabel), isFalse);
+    expect(enabled(tester, RemoteShootingScreen.downloadLabel), isTrue);
   });
 }
