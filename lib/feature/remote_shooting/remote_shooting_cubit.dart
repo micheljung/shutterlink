@@ -88,6 +88,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   final Duration _detectorInterval;
   final _seen = <int>{};
   final _thumbnailTried = <int>{};
+  final _cancelToken = CancelToken();
   NewShotDetector? _detector;
   StreamSubscription<int>? _handles;
   StreamSubscription<void>? _captures;
@@ -202,7 +203,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   /// is done without a thumbnail, the shot as it is then gets the next try.
   /// A part whose thumbnail failed is not asked again.
   Future<void> _loadThumbnail() async {
-    while (!_loadingThumbnail && !isClosed && state.thumbnail == null) {
+    while (!_loadingThumbnail && !_closing && state.thumbnail == null) {
       final source = state.latest?.thumbnailSource;
       if (source == null || !_thumbnailTried.add(source.handle)) return;
       _loadingThumbnail = true;
@@ -211,14 +212,19 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
         bytes = switch (source.kind) {
           CameraObjectKind.jpeg => await _client.thumbnail(
             source.handle,
+            cancelToken: _cancelToken,
             urgent: true,
           ),
           CameraObjectKind.raw => await readCr3Preview(
             _client,
             source,
+            cancelToken: _cancelToken,
             step: remoteDownloadChunkSize,
           ),
         };
+      } on TransferCancelledException {
+        // Closed while it loaded.
+        return;
       } on Exception {
         bytes = null;
       } finally {
@@ -240,6 +246,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   @override
   Future<void> close() async {
     _closing = true;
+    _cancelToken.cancel();
     _settle?.cancel();
     _baselineRetry?.cancel();
     // Stops the detector's timer before the first await.
