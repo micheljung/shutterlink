@@ -230,6 +230,26 @@ void main() {
     expect(cubit.state.latest?.jpeg?.handle, 2);
   });
 
+  test('an older shot resolved late does not replace the latest', () async {
+    await start();
+    final earlier = DateTime(2026, 12, 15, 10);
+    client.objects.addAll([
+      cameraObject(2, 'IMG_0002.JPG', captureDate: earlier),
+      cameraObject(3, 'IMG_0003.JPG', captureDate: earlier.add(_settle)),
+    ]);
+    client.failInfo.add(2);
+
+    client.emitStorageChanged();
+    await pumpEventQueue();
+    expect(cubit.state.latest?.jpeg?.handle, 3);
+
+    client.emitStorageChanged();
+    await pumpEventQueue();
+    expect(cubit.state.latest?.jpeg?.handle, 3);
+    expect(cubit.state.thumbnail, Uint8List.fromList([3]));
+    expect(client.thumbnailRequests, [3]);
+  });
+
   test('a camera that fails the baseline follows no shot', () {
     fakeAsync((async) {
       client.failBaseline = const CameraDisconnectedException();
