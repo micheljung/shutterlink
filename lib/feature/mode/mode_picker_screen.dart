@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../brand/brand_theme.dart';
 import '../../brand/shutterlink_logo.dart';
 import '../../brand/shutterlink_wordmark.dart';
+import '../../ptpip/camera_client.dart';
 import '../connect/connect_cubit.dart';
 import '../connect/connect_state.dart';
 import '../live_view_probe/live_view_probe_screen.dart';
@@ -21,7 +22,19 @@ import 'operating_mode.dart';
 
 /// Shown after a connect: the user picks what happens to photos.
 class ModePickerScreen extends StatelessWidget {
-  const ModePickerScreen({super.key});
+  const ModePickerScreen({super.key, required this.client});
+
+  /// The last connected client; Remote shows only when it has a remote
+  /// control. While reconnecting, the dead client keeps the cards as they
+  /// were.
+  final CameraClient? client;
+
+  /// The modes [client] offers, in [OperatingMode] order.
+  static List<OperatingMode> modesFor(CameraClient? client) => [
+    for (final mode in OperatingMode.values)
+      if (mode != OperatingMode.remoteShooting || client?.remoteControl != null)
+        mode,
+  ];
 
   /// Hides the debug tools; profile builds keep them, since they measure.
   /// The README screenshots turn it on to show the app as released.
@@ -37,7 +50,7 @@ class ModePickerScreen extends StatelessWidget {
     final connect = context.read<ConnectCubit>();
     final navigator = Navigator.of(context);
     switch (mode) {
-      case OperatingMode.browse:
+      case OperatingMode.browse || OperatingMode.remoteShooting:
         break;
       case OperatingMode.autoUpload:
         final uploads = context.read<UploadSettingsCubit>();
@@ -75,9 +88,27 @@ class ModePickerScreen extends StatelessWidget {
   /// window class.
   static const _wideLayoutWidth = 600.0;
 
+  /// The most cards one row holds; more wrap into rows of two.
+  static const _maxCardsInRow = 3;
+  static const _wrappedCardsPerRow = 2;
+
+  /// One row while the cards fit, otherwise rows of two, the last one
+  /// padded with null.
+  static List<List<OperatingMode?>> _rows(List<OperatingMode> modes) {
+    if (modes.length <= _maxCardsInRow) return [modes];
+    return [
+      for (var start = 0; start < modes.length; start += _wrappedCardsPerRow)
+        [
+          for (var i = start; i < start + _wrappedCardsPerRow; i++)
+            i < modes.length ? modes[i] : null,
+        ],
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final modes = modesFor(client);
     return Scaffold(
       appBar: AppBar(
         titleSpacing: Spacing.extraLarge,
@@ -134,20 +165,27 @@ class ModePickerScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: Spacing.large),
                 if (wide)
-                  IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final (index, mode)
-                            in OperatingMode.values.indexed) ...[
-                          if (index > 0) const SizedBox(width: Spacing.medium),
-                          Expanded(child: _ModeCard(mode)),
+                  for (final (index, row) in _rows(modes).indexed) ...[
+                    if (index > 0) const SizedBox(height: Spacing.medium),
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final (index, mode) in row.indexed) ...[
+                            if (index > 0)
+                              const SizedBox(width: Spacing.medium),
+                            Expanded(
+                              child: mode == null
+                                  ? const SizedBox.shrink()
+                                  : _ModeCard(mode),
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  )
+                  ]
                 else
-                  for (final (index, mode) in OperatingMode.values.indexed) ...[
+                  for (final (index, mode) in modes.indexed) ...[
                     if (index > 0) const SizedBox(height: Spacing.medium),
                     _ModeCard(mode),
                   ],
@@ -239,6 +277,10 @@ class _ModeCard extends StatelessWidget {
       OperatingMode.liveShare => (
         colors.tertiaryContainer,
         colors.onTertiaryContainer,
+      ),
+      OperatingMode.remoteShooting => (
+        colors.inverseSurface,
+        colors.onInverseSurface,
       ),
     };
     return Card(

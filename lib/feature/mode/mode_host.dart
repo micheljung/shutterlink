@@ -11,6 +11,7 @@ import '../download/download_cubit.dart';
 import '../download/download_state.dart';
 import '../gallery/gallery_screen.dart';
 import '../live_share/live_share_screen.dart';
+import '../remote_shooting/remote_shooting_screen.dart';
 import 'attached_client.dart';
 import 'mode_cubit.dart';
 import 'mode_picker_screen.dart';
@@ -102,7 +103,13 @@ class _ModeHostState extends State<ModeHost> {
 
   /// A new client keeps the mode going: Browse resumes a paused download.
   /// A download still running on the dead client resumes once it pauses.
+  /// Remote is left when the new client offers no remote control.
   void _attach(CameraClient client) {
+    final modes = context.read<ModeCubit>();
+    if (modes.state == OperatingMode.remoteShooting &&
+        client.remoteControl == null) {
+      modes.leave();
+    }
     final status = context.read<DownloadCubit>().state.status;
     _resumeOn =
         status == DownloadStatus.running || status == DownloadStatus.paused
@@ -112,7 +119,8 @@ class _ModeHostState extends State<ModeHost> {
   }
 
   /// Resumes a paused download once on the client that came after it, while
-  /// that client is still the connected one.
+  /// that client is still the connected one. Remote resumes only its own
+  /// downloads; a Browse batch it passes over waits for a manual Resume.
   void _resumePaused() {
     final client = _resumeOn;
     final download = context.read<DownloadCubit>();
@@ -124,13 +132,19 @@ class _ModeHostState extends State<ModeHost> {
       return;
     }
     _resumeOn = null;
-    if (context.read<ModeCubit>().state != OperatingMode.browse) return;
-    unawaited(download.resume(client));
+    switch (context.read<ModeCubit>().state) {
+      case OperatingMode.browse:
+        unawaited(download.resume(client));
+      case OperatingMode.remoteShooting:
+        unawaited(download.resume(client, origin: DownloadOrigin.remote));
+      case OperatingMode.autoUpload || OperatingMode.liveShare || null:
+        break;
+    }
   }
 
   static Widget _screenFor(OperatingMode? mode, CameraClient client) =>
       switch (mode) {
-        null => const ModePickerScreen(),
+        null => ModePickerScreen(client: client),
         // Keyed by client: a reconnect lists the card again, since handles
         // may be renumbered per session.
         OperatingMode.browse => GalleryScreen(
@@ -139,6 +153,10 @@ class _ModeHostState extends State<ModeHost> {
         ),
         OperatingMode.autoUpload => const AutoUploadScreen(),
         OperatingMode.liveShare => const LiveShareScreen(),
+        OperatingMode.remoteShooting => RemoteShootingScreen(
+          key: ObjectKey(client),
+          client: client,
+        ),
       };
 }
 
