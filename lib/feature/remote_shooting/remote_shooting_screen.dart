@@ -210,7 +210,10 @@ class _DownloadRow extends StatelessWidget {
         _DownloadButton(
           client: client,
           state: state,
-          enabled: attached && downloads.accepts(DownloadOrigin.remote),
+          enabled:
+              attached &&
+              !downloads.state.isActive &&
+              downloads.accepts(DownloadOrigin.remote),
         ),
       ],
     );
