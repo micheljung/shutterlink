@@ -74,6 +74,9 @@ class FakeCameraClient implements CameraClient {
   int chunkSize = fakeChunkSize;
   Completer<void>? objectInfoGate;
 
+  /// How many of the next [thumbnail] calls fail.
+  int failThumbnails = 0;
+
   /// Holds [newestFolderHandles].
   Completer<void>? newestFolderGate;
 
@@ -167,6 +170,10 @@ class FakeCameraClient implements CameraClient {
     thumbnailTokens.add(cancelToken);
     thumbnailUrgency.add(urgent);
     await thumbnailGate?.future;
+    if (failThumbnails > 0) {
+      failThumbnails--;
+      throw const PtpResponseException(PtpResponseCode.generalError, 0);
+    }
     return Uint8List.fromList([handle]);
   }
 

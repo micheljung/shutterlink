@@ -22,6 +22,7 @@ class RemoteShootingState extends Equatable {
     this.triggering = false,
     this.latest,
     this.thumbnail,
+    this.thumbnailFailed = false,
     this.downloadable = false,
   });
 
@@ -38,6 +39,9 @@ class RemoteShootingState extends Equatable {
   /// [latest]'s thumbnail, once fetched.
   final Uint8List? thumbnail;
 
+  /// No thumbnail could be loaded for [latest], and none is being tried.
+  final bool thumbnailFailed;
+
   /// Every part of [latest] has arrived, or none came for a while.
   final bool downloadable;
 
@@ -46,12 +50,14 @@ class RemoteShootingState extends Equatable {
     bool? triggering,
     PhotoGroup? latest,
     Uint8List? Function()? thumbnail,
+    bool? thumbnailFailed,
     bool? downloadable,
   }) => RemoteShootingState(
     ready: ready ?? this.ready,
     triggering: triggering ?? this.triggering,
     latest: latest ?? this.latest,
     thumbnail: thumbnail != null ? thumbnail() : this.thumbnail,
+    thumbnailFailed: thumbnailFailed ?? this.thumbnailFailed,
     downloadable: downloadable ?? this.downloadable,
   );
 
@@ -61,6 +67,7 @@ class RemoteShootingState extends Equatable {
     triggering,
     latest,
     thumbnail,
+    thumbnailFailed,
     downloadable,
   ];
 }
@@ -80,6 +87,9 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   /// the RAW of a RAW+JPEG shot.
   static const defaultSettleDelay = Duration(seconds: 1);
 
+  /// How long after a failed thumbnail it is tried once more.
+  static const thumbnailRetryDelay = Duration(seconds: 1);
+
   /// How long after a failed baseline the next one is taken.
   static const baselineRetryDelay = Duration(seconds: 2);
 
@@ -88,12 +98,14 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   final Duration _detectorInterval;
   final _seen = <int>{};
   final _thumbnailTried = <int>{};
+  final _thumbnailRetried = <int>{};
   final _cancelToken = CancelToken();
   NewShotDetector? _detector;
   StreamSubscription<int>? _handles;
   StreamSubscription<void>? _captures;
   Timer? _settle;
   Timer? _baselineRetry;
+  Timer? _thumbnailRetry;
   bool _started = false;
 
   /// [close] has begun; [isClosed] turns true only once it is done.
@@ -201,11 +213,19 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   /// The latest shot's thumbnail: the JPEG's when the JPEG is known,
   /// otherwise the CR3's embedded preview. One load runs at a time; once it
   /// is done without a thumbnail, the shot as it is then gets the next try.
-  /// A part whose thumbnail failed is not asked again.
+  /// A part whose load threw is tried once more after
+  /// [thumbnailRetryDelay]; after that, or once it has none, it is not
+  /// asked again and the shot shows its thumbnail as failed.
   Future<void> _loadThumbnail() async {
     while (!_loadingThumbnail && !_closing && state.thumbnail == null) {
       final source = state.latest?.thumbnailSource;
-      if (source == null || !_thumbnailTried.add(source.handle)) return;
+      if (source == null) return;
+      if (!_thumbnailTried.add(source.handle)) {
+        if (!(_thumbnailRetry?.isActive ?? false)) {
+          _emit(state.copyWith(thumbnailFailed: true));
+        }
+        return;
+      }
       _loadingThumbnail = true;
       Uint8List? bytes;
       try {
@@ -227,6 +247,13 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
         return;
       } on Exception {
         bytes = null;
+        if (_thumbnailRetried.add(source.handle)) {
+          _thumbnailRetry?.cancel();
+          _thumbnailRetry = Timer(thumbnailRetryDelay, () {
+            _thumbnailTried.remove(source.handle);
+            unawaited(_loadThumbnail());
+          });
+        }
       } finally {
         _loadingThumbnail = false;
       }
@@ -234,7 +261,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
       if (bytes != null &&
           latest != null &&
           latest.filesFor(DownloadFormat.both).contains(source)) {
-        _emit(state.copyWith(thumbnail: () => bytes));
+        _emit(state.copyWith(thumbnail: () => bytes, thumbnailFailed: false));
       }
     }
   }
@@ -249,6 +276,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
     _cancelToken.cancel();
     _settle?.cancel();
     _baselineRetry?.cancel();
+    _thumbnailRetry?.cancel();
     // Stops the detector's timer before the first await.
     final detector = _detector?.close();
     await _handles?.cancel();

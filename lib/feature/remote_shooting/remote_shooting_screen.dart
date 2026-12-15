@@ -135,7 +135,10 @@ class _LatestShot extends StatelessWidget {
           (final latest?, null) => Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const CircularProgressIndicator(),
+              if (state.thumbnailFailed)
+                const Icon(Icons.broken_image_outlined)
+              else
+                const CircularProgressIndicator(),
               const SizedBox(height: Spacing.medium),
               Text(latest.baseName),
             ],

@@ -202,6 +202,21 @@ void main() {
     expect(find.byType(Image), findsOneWidget);
   });
 
+  testWidgets('a thumbnail that fails twice shows as broken', (tester) async {
+    client.failThumbnails = 2;
+    await pumpScreen(tester);
+
+    await tester.tap(find.text(RemoteShootingScreen.shutterLabel));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    await tester.pump(RemoteShootingCubit.thumbnailRetryDelay);
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byIcon(Icons.broken_image_outlined), findsOneWidget);
+    expect(find.text('IMG_0002'), findsOneWidget);
+  });
+
   testWidgets('the shutter is off until the baseline is taken', (tester) async {
     final gate = client.newestFolderGate = Completer<void>();
     await pumpScreen(tester);
