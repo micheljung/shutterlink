@@ -543,6 +543,24 @@ void main() {
       return shown(tester)!;
     }
 
+    /// Two fingers moving apart around [center], well past 1:1.
+    Future<void> pinchOut(WidgetTester tester, Offset center) async {
+      final one = await tester.startGesture(center - const Offset(10, 0));
+      final two = await tester.startGesture(
+        center + const Offset(10, 0),
+        pointer: 2,
+      );
+      await tester.pump();
+      for (var step = 1; step <= 10; step++) {
+        await one.moveTo(center - Offset(10.0 + step * 10, 0));
+        await two.moveTo(center + Offset(10.0 + step * 10, 0));
+        await tester.pump();
+      }
+      await one.up();
+      await two.up();
+      await tester.pump();
+    }
+
     Rect frameRect(WidgetTester tester) {
       // A 3:2 frame, centred in the area it fills.
       final area = tester.getRect(find.byType(RawImage));
@@ -658,22 +676,7 @@ void main() {
       final frame = await image(tester, 3, 2);
       await pumpScreen(tester);
       await showFrame(tester, frame);
-      final center = frameRect(tester).center;
-
-      final one = await tester.startGesture(center - const Offset(10, 0));
-      final two = await tester.startGesture(
-        center + const Offset(10, 0),
-        pointer: 2,
-      );
-      await tester.pump();
-      for (var step = 1; step <= 10; step++) {
-        await one.moveTo(center - Offset(10.0 + step * 10, 0));
-        await two.moveTo(center + Offset(10.0 + step * 10, 0));
-        await tester.pump();
-      }
-      await one.up();
-      await two.up();
-      await tester.pump();
+      await pinchOut(tester, frameRect(tester).center);
 
       final (level, point) = remote.zooms.single;
       expect(level, 5);
@@ -685,6 +688,22 @@ void main() {
       await tester.pump();
       expect(remote.zooms.last.$1, 1);
       expect(find.text(RemoteShootingScreen.zoomText(5)), findsNothing);
+    });
+
+    testWidgets('a pinch from 5x to 10x keeps the magnified area, as it '
+        'cannot be placed on the full frame', (tester) async {
+      final frame = await image(tester, 3, 2);
+      await pumpScreen(tester);
+      await showFrame(tester, frame);
+      final rect = frameRect(tester);
+      final aside = rect.center + Offset(rect.width / 4, rect.height / 4);
+
+      await pinchOut(tester, aside);
+      expect(remote.zooms.single.$1, 5);
+      expect(remote.zooms.single.$2, isNot(NormalizedPoint.center));
+
+      await pinchOut(tester, aside);
+      expect(remote.zooms.last, (10, NormalizedPoint.center));
     });
 
     testWidgets('a live view that stops can be restarted', (tester) async {
