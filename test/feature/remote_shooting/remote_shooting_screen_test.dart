@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
@@ -12,6 +14,7 @@ import 'package:shutterlink/data/settings_repository.dart';
 import 'package:shutterlink/feature/download/download_cubit.dart';
 import 'package:shutterlink/feature/download/download_state.dart';
 import 'package:shutterlink/feature/gallery/photo_group.dart';
+import 'package:shutterlink/feature/gallery/thumbnail_cache.dart';
 import 'package:shutterlink/feature/history/download_history_cubit.dart';
 import 'package:shutterlink/feature/mode/attached_client.dart';
 import 'package:shutterlink/feature/mode/mode_cubit.dart';
@@ -24,6 +27,7 @@ import 'package:shutterlink/feature/upload/upload_status_cubit.dart';
 import 'package:shutterlink/ptp/remote_control.dart';
 import 'package:shutterlink/ptpip/camera_client.dart';
 
+import '../../fakes/exif_jpeg.dart';
 import '../../fakes/fake_camera_client.dart';
 import '../../fakes/fake_remote_control.dart';
 
@@ -51,8 +55,10 @@ void main() {
   late DownloadHistoryCubit historyCubit;
   late FakeCameraClient client;
   late FakeRemoteControl remote;
+  late MemoryThumbnailCache thumbnailCache;
 
   setUp(() async {
+    thumbnailCache = MemoryThumbnailCache();
     root = Directory.systemTemp.createTempSync('remote_screen');
     work = Directory(p.join(root.path, 'work'));
     saver = RecordingPhotoSaver();
@@ -93,7 +99,11 @@ void main() {
     expect(condition(), isTrue);
   }
 
-  Future<void> pumpScreen(WidgetTester tester, {bool attached = true}) async {
+  Future<void> pumpScreen(
+    WidgetTester tester, {
+    bool attached = true,
+    bool shown = true,
+  }) async {
     final settings = _MockSettingsCubit();
     when(() => settings.state)
         .thenReturn(const SettingsState(format: DownloadFormat.jpeg));
@@ -108,6 +118,7 @@ void main() {
     await tester.pumpWidget(
       MultiBlocProvider(
         providers: [
+          RepositoryProvider<ThumbnailCache>.value(value: thumbnailCache),
           BlocProvider<ModeCubit>.value(value: modes),
           BlocProvider<SettingsCubit>.value(value: settings),
           BlocProvider<UploadSettingsCubit>.value(value: uploadSettings),
@@ -119,7 +130,9 @@ void main() {
         child: MaterialApp(
           home: AttachedClient(
             client: attached ? client : null,
-            child: RemoteShootingScreen(client: client),
+            child: shown
+                ? RemoteShootingScreen(client: client)
+                : const SizedBox.shrink(),
           ),
         ),
       ),
@@ -176,7 +189,11 @@ void main() {
 
     expect(remote.triggers, 1);
     expect(find.text(RemoteShootingScreen.noShotText), findsNothing);
-    expect(find.bySemanticsLabel('IMG_0002'), findsOneWidget);
+    expect(find.text('IMG_0002'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RemoteShootingScreen.latestShotLabel),
+      findsOneWidget,
+    );
     expect(find.byType(Image), findsOneWidget);
     expect(client.thumbnailUrgency, [true]);
     expect(enabled(tester, RemoteShootingScreen.downloadLabel), isFalse);
@@ -446,5 +463,437 @@ void main() {
     expect(find.text(RemoteShootingScreen.remotePausedText), findsOneWidget);
     expect(button(RemoteShootingScreen.resumeLabel), findsOneWidget);
     expect(enabled(tester, RemoteShootingScreen.downloadLabel), isFalse);
+  });
+
+  group('live view', () {
+    late FakeLiveView liveView;
+
+    setUp(() {
+      liveView = FakeLiveView();
+      final onFired = remote.onFired;
+      client.remoteControl = remote = FakeRemoteControl(
+        liveView: liveView,
+        canTouchAf: true,
+        zoomLevels: const [1, 5, 10],
+      )..onFired = onFired;
+    });
+
+    /// A [width] x [height] PNG; frames decode whatever the codec takes.
+    Future<Uint8List> image(WidgetTester tester, int width, int height) async {
+      final bytes = await tester.runAsync(() async {
+        final recorder = ui.PictureRecorder();
+        Canvas(recorder).drawRect(
+          Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+          Paint()..color = const Color(0xFF808080),
+        );
+        final picture = recorder.endRecording();
+        final image = await picture.toImage(width, height);
+        picture.dispose();
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        image.dispose();
+        return data!.buffer.asUint8List();
+      });
+      return bytes!;
+    }
+
+    Future<void> moveThrough(
+      WidgetTester tester,
+      List<AppLifecycleState> states,
+    ) async {
+      for (final state in states) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump();
+    }
+
+    Future<void> background(WidgetTester tester) => moveThrough(tester, const [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]);
+
+    Future<void> foreground(WidgetTester tester) => moveThrough(tester, const [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]);
+
+    ui.Image? shown(WidgetTester tester) =>
+        tester.widget<RawImage>(find.byType(RawImage)).image;
+
+    /// Sends [frame] and waits until the screen shows something else.
+    Future<ui.Image> showFrame(WidgetTester tester, Uint8List frame) async {
+      final before = shown(tester);
+      liveView.add(frame);
+      await pumpUntil(tester, () => shown(tester) != before);
+      return shown(tester)!;
+    }
+
+    Rect frameRect(WidgetTester tester) {
+      // A 3:2 frame, centred in the area it fills.
+      final area = tester.getRect(find.byType(RawImage));
+      final height = area.height;
+      final width = height * 3 / 2;
+      expect(width, lessThan(area.width));
+      return Rect.fromCenter(center: area.center, width: width, height: height);
+    }
+
+    testWidgets('frames show one at a time, each replacing and disposing '
+        'the last; one that comes while another decodes is dropped', (
+      tester,
+    ) async {
+      final small = await image(tester, 3, 2);
+      final large = await image(tester, 6, 4);
+      await pumpScreen(tester);
+      expect(shown(tester), isNull);
+
+      final first = await showFrame(tester, small);
+      expect(first.width, 3);
+
+      liveView
+        ..add(large)
+        ..add(small);
+      await pumpUntil(tester, () => shown(tester) != first);
+      await tester.runAsync(() => Future<void>.delayed(_pollInterval * 4));
+      await tester.pump();
+
+      expect(shown(tester)!.width, 6);
+      expect(first.debugDisposed, isTrue);
+    });
+
+    testWidgets('a tap on the frame focuses there and shows the AF box, red '
+        'once focus fails', (tester) async {
+      final frame = await image(tester, 3, 2);
+      await pumpScreen(tester);
+      await showFrame(tester, frame);
+      final rect = frameRect(tester);
+
+      await tester.tapAt(
+        Offset(rect.left + rect.width / 4, rect.top + rect.height * 3 / 4),
+      );
+      await tester.pump();
+
+      final point = remote.focusPoints.single;
+      expect(point.x, closeTo(0.25, 0.01));
+      expect(point.y, closeTo(0.75, 0.01));
+      final box = find.byKey(RemoteShootingScreen.afBoxKey);
+      expect(box, findsOneWidget);
+      Color borderColor() =>
+          ((tester.widget<DecoratedBox>(box).decoration as BoxDecoration)
+                      .border!
+                  as Border)
+              .top
+              .color;
+      expect(borderColor(), Colors.white);
+
+      remote.callFailure = const PtpResponseException(0x9154, 0x2002);
+      await tester.tapAt(rect.center);
+      await tester.pump();
+
+      final theme = Theme.of(tester.element(box));
+      expect(borderColor(), theme.colorScheme.error);
+    });
+
+    testWidgets('a tap beside the frame, or before one shows, does not focus', (
+      tester,
+    ) async {
+      final frame = await image(tester, 3, 2);
+      await pumpScreen(tester);
+      await tester.tapAt(tester.getCenter(find.byType(RawImage)));
+      await tester.pump();
+      expect(remote.focusPoints, isEmpty);
+
+      await showFrame(tester, frame);
+      final rect = frameRect(tester);
+      await tester.tapAt(Offset(rect.left - 10, rect.center.dy));
+      await tester.pump();
+
+      expect(remote.focusPoints, isEmpty);
+      expect(find.byKey(RemoteShootingScreen.afBoxKey), findsNothing);
+    });
+
+    testWidgets('a shot the camera could not focus turns the AF box red', (
+      tester,
+    ) async {
+      final frame = await image(tester, 3, 2);
+      await pumpScreen(tester);
+      await showFrame(tester, frame);
+      await tester.tapAt(frameRect(tester).center);
+      await tester.pump();
+
+      remote.results.add(TriggerResult.afFailed);
+      await tester.tap(find.text(RemoteShootingScreen.shutterLabel));
+      await tester.pump();
+
+      final decoration =
+          tester
+                  .widget<DecoratedBox>(
+                    find.byKey(RemoteShootingScreen.afBoxKey),
+                  )
+                  .decoration
+              as BoxDecoration;
+      expect(
+        (decoration.border! as Border).top.color,
+        Theme.of(tester.element(find.byType(RawImage))).colorScheme.error,
+      );
+    });
+
+    testWidgets('a pinch past 1:1 zooms the camera around it; the chip '
+        'zooms back out', (tester) async {
+      // A frame smaller than the screen is at 1:1 already.
+      final frame = await image(tester, 3, 2);
+      await pumpScreen(tester);
+      await showFrame(tester, frame);
+      final center = frameRect(tester).center;
+
+      final one = await tester.startGesture(center - const Offset(10, 0));
+      final two = await tester.startGesture(
+        center + const Offset(10, 0),
+        pointer: 2,
+      );
+      await tester.pump();
+      for (var step = 1; step <= 10; step++) {
+        await one.moveTo(center - Offset(10.0 + step * 10, 0));
+        await two.moveTo(center + Offset(10.0 + step * 10, 0));
+        await tester.pump();
+      }
+      await one.up();
+      await two.up();
+      await tester.pump();
+
+      final (level, point) = remote.zooms.single;
+      expect(level, 5);
+      expect(point.x, closeTo(0.5, 0.01));
+      expect(point.y, closeTo(0.5, 0.01));
+      expect(find.text(RemoteShootingScreen.zoomText(5)), findsOneWidget);
+
+      await tester.tap(find.text(RemoteShootingScreen.zoomText(5)));
+      await tester.pump();
+      expect(remote.zooms.last.$1, 1);
+      expect(find.text(RemoteShootingScreen.zoomText(5)), findsNothing);
+    });
+
+    testWidgets('a live view that stops can be restarted', (tester) async {
+      await pumpScreen(tester);
+      expect(liveView.calls, ['start']);
+
+      liveView.addError(const PtpResponseException(0x9153, 0x2002));
+      await tester.pump();
+      expect(find.text(RemoteShootingScreen.liveViewStoppedText), findsOne);
+
+      await tester.tap(find.text(RemoteShootingScreen.retryLabel));
+      await tester.pump();
+      expect(liveView.calls, ['start', 'start']);
+      expect(find.text(RemoteShootingScreen.liveViewStoppedText), findsNothing);
+    });
+
+    testWidgets('the debug overlay shows the fps outside release builds', (
+      tester,
+    ) async {
+      await pumpScreen(tester);
+      expect(find.textContaining('FPS'), findsOneWidget);
+    });
+
+    testWidgets('screenshots can hide the debug overlay', (tester) async {
+      RemoteShootingScreen.showsDebugOverlay = false;
+      addTearDown(() => RemoteShootingScreen.showsDebugOverlay = true);
+      await pumpScreen(tester);
+      expect(find.textContaining('FPS'), findsNothing);
+    });
+
+    testWidgets('leaving the screen stops live view and closes the remote', (
+      tester,
+    ) async {
+      await pumpScreen(tester);
+      expect(remote.calls, ['open']);
+
+      await pumpScreen(tester, shown: false);
+      await tester.pump();
+
+      expect(liveView.calls, ['start', 'stop']);
+      expect(remote.calls, ['open', 'close']);
+    });
+
+    testWidgets('the background hands the camera back; the foreground takes '
+        'it again', (tester) async {
+      await pumpScreen(tester);
+
+      await background(tester);
+      expect(liveView.calls, ['start', 'stop']);
+      expect(remote.calls, ['open', 'close']);
+
+      await foreground(tester);
+      expect(liveView.calls, ['start', 'stop', 'start']);
+      expect(remote.calls, ['open', 'close', 'open']);
+    });
+
+    testWidgets('while reconnecting, the foreground and leaving ask nothing '
+        'of the dead client', (tester) async {
+      await pumpScreen(tester);
+      await background(tester);
+      final calls = [...remote.calls];
+      final liveViewCalls = [...liveView.calls];
+
+      await pumpScreen(tester, attached: false);
+      await foreground(tester);
+      await pumpScreen(tester, attached: false, shown: false);
+      await tester.pump();
+
+      expect(remote.calls, calls);
+      expect(liveView.calls, liveViewCalls);
+    });
+
+    testWidgets('a screen opened while reconnecting asks nothing', (
+      tester,
+    ) async {
+      await pumpScreen(tester, attached: false);
+      await pumpScreen(tester, attached: false, shown: false);
+
+      expect(remote.calls, isEmpty);
+      expect(liveView.calls, isEmpty);
+      expect(client.requestedOffsets, isEmpty);
+    });
+  });
+
+  group('without live view, as on the demo camera', () {
+    testWidgets('a placeholder stands in; shutter and shot stay', (
+      tester,
+    ) async {
+      await pumpScreen(tester);
+
+      expect(find.text(RemoteShootingScreen.noLiveViewText), findsOneWidget);
+      expect(find.byType(RawImage), findsNothing);
+      expect(find.byType(InteractiveViewer), findsNothing);
+      expect(enabled(tester, RemoteShootingScreen.shutterLabel), isTrue);
+      expect(find.text(RemoteShootingScreen.noShotText), findsOneWidget);
+    });
+  });
+
+  group('settings', () {
+    const iso = RemoteSettingState(
+      setting: RemoteSetting.iso,
+      value: RemoteSettingValue(0x58, '400'),
+      allowed: [
+        RemoteSettingValue(0x48, '100'),
+        RemoteSettingValue(0x58, '400'),
+      ],
+      locked: false,
+    );
+    const tv = RemoteSettingState(
+      setting: RemoteSetting.shutterSpeed,
+      value: RemoteSettingValue(0x60, '1/60'),
+      allowed: [RemoteSettingValue(0x60, '1/60')],
+      locked: true,
+    );
+
+    Finder chip(String label) =>
+        find.ancestor(of: find.text(label), matching: find.byType(ActionChip));
+
+    testWidgets('a chip per setting; a locked one is disabled', (tester) async {
+      remote.states
+        ..[RemoteSetting.iso] = iso
+        ..[RemoteSetting.shutterSpeed] = tv;
+      await pumpScreen(tester);
+
+      expect(tester.widget<ActionChip>(chip('Tv 1/60')).onPressed, isNull);
+      expect(
+        find.descendant(
+          of: chip('Tv 1/60'),
+          matching: find.byIcon(Icons.lock_outline),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.widget<ActionChip>(chip('ISO 400')).onPressed, isNotNull);
+    });
+
+    testWidgets('a chip opens the allowed values; a pick is sent', (
+      tester,
+    ) async {
+      remote.states[RemoteSetting.iso] = iso;
+      await pumpScreen(tester);
+
+      await tester.tap(chip('ISO 400'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ListTile, '100'), findsOneWidget);
+      expect(find.widgetWithIcon(ListTile, Icons.check), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(ListTile, '100'));
+      await tester.pumpAndSettle();
+      expect(remote.sets, [(RemoteSetting.iso, 0x48)]);
+    });
+
+    testWidgets('a change made on the body shows', (tester) async {
+      remote.states[RemoteSetting.iso] = iso;
+      await pumpScreen(tester);
+
+      remote.report(
+        const RemoteSettingState(
+          setting: RemoteSetting.iso,
+          value: RemoteSettingValue(0x48, '100'),
+          allowed: [RemoteSettingValue(0x48, '100')],
+          locked: true,
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('ISO 100'), findsOneWidget);
+      expect(tester.widget<ActionChip>(chip('ISO 100')).onPressed, isNull);
+    });
+
+    for (final failure in <Object>[
+      const PtpResponseException(0x9110, 0x2019),
+      StateError('locked'),
+      ArgumentError('not allowed'),
+    ]) {
+      testWidgets('a change the camera refuses says so '
+          '(${failure.runtimeType})', (tester) async {
+        remote.states[RemoteSetting.iso] = iso;
+        remote.callFailure = failure;
+        await pumpScreen(tester);
+
+        await tester.tap(chip('ISO 400'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ListTile, '100'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text(RemoteShootingScreen.settingFailedText(RemoteSetting.iso)),
+          findsOneWidget,
+        );
+      });
+    }
+
+    testWidgets('while reconnecting the chips are off', (tester) async {
+      remote.states[RemoteSetting.iso] = iso;
+      await pumpScreen(tester);
+      await pumpScreen(tester, attached: false);
+
+      expect(find.text('ISO 400'), findsOneWidget);
+      expect(tester.widget<ActionChip>(chip('ISO 400')).onPressed, isNull);
+    });
+  });
+
+  testWidgets('a sideways thumbnail is turned upright', (tester) async {
+    final jpeg = exifJpeg(orientation: 6);
+    client
+      ..thumbnailsUpright = false
+      ..contentOverrides[2] = jpeg;
+    remote.onFired = () =>
+        client.objects.add(cameraObject(2, 'IMG_0002.JPG', size: jpeg.length));
+    await pumpScreen(tester);
+
+    await tester.tap(find.text(RemoteShootingScreen.shutterLabel));
+    await pumpUntil(
+      tester,
+      () => tester
+          .widgetList<RotatedBox>(
+            find.ancestor(
+              of: find.byType(Image),
+              matching: find.byType(RotatedBox),
+            ),
+          )
+          .any((box) => box.quarterTurns == 1),
+    );
+    expect(thumbnailCache.turnsOf(client.objects.last), 1);
   });
 }
