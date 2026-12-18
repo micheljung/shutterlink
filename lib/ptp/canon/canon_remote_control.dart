@@ -28,6 +28,40 @@ const _liveViewCloseTransactions = 2 * canonLiveViewBusyAttempts + 1 + 2;
 /// Zoom (0x9158) levels: off, 5x and 10x.
 const canonZoomLevels = [1, 5, 10];
 
+/// Where [point] of the live-view image lies in the coordinates
+/// SetLiveAfFrame (0x915A) and ZoomPosition (0x9159) take.
+///
+/// Unverified on hardware: this assumes the camera counts sensor pixels
+/// ([space], 6720 x 4480 on the EOS R) from the image's top-left corner,
+/// and that the position names the centre of the AF frame or magnified
+/// area. The EOS R answered OK to the centre (3360, 2240), but nobody saw
+/// where the frame went. If it wants another scale, or the frame's
+/// top-left corner, change it here.
+({int x, int y}) canonLiveViewPosition(
+  NormalizedPoint point,
+  ({int width, int height}) space,
+) => (x: (point.x * space.width).round(), y: (point.y * space.height).round());
+
+/// The commands, in order, that magnify live view to [level] around
+/// [center]: ZoomPosition first, then Zoom. Going back to [unzoomed] needs
+/// no position.
+///
+/// Unverified on hardware: on the EOS R, Zoom 5 alone answered OK but the
+/// frames were not magnified. Whether ZoomPosition must come first, after,
+/// or not at all is open; change the order here.
+List<(int, List<int>)> canonZoomSteps(
+  int level,
+  NormalizedPoint center,
+  ({int width, int height}) space, {
+  required int unzoomed,
+}) {
+  final (:x, :y) = canonLiveViewPosition(center, space);
+  return [
+    if (level != unzoomed) (CanonEosOperation.zoomPosition, [x, y]),
+    (CanonEosOperation.zoom, [level]),
+  ];
+}
+
 /// Remote shooting on a Canon EOS, fed by the profile's GetEvent poller.
 class CanonRemoteControl implements RemoteControl {
   CanonRemoteControl._(
@@ -386,11 +420,6 @@ class CanonRemoteControl implements RemoteControl {
     }
   }
 
-  ({int x, int y}) _scale(NormalizedPoint point) => (
-    x: (point.x * _quirks.liveViewSpace.width).round(),
-    y: (point.y * _quirks.liveViewSpace.height).round(),
-  );
-
   /// Moves the AF frame with SetLiveAfFrame, or with ZoomPosition when the
   /// camera refuses it, then runs DoAf.
   @override
@@ -398,7 +427,7 @@ class CanonRemoteControl implements RemoteControl {
     if (!canTouchAf) {
       throw UnsupportedError('This camera offers no touch AF');
     }
-    final (:x, :y) = _scale(point);
+    final (:x, :y) = canonLiveViewPosition(point, _quirks.liveViewSpace);
     var placed = false;
     if (_canSetAfFrame) {
       try {
@@ -429,14 +458,14 @@ class CanonRemoteControl implements RemoteControl {
     if (!zoomLevels.contains(level)) {
       throw ArgumentError.value(level, 'level', 'not one of $zoomLevels');
     }
-    if (level != zoomLevels.first) {
-      final (:x, :y) = _scale(center);
-      await _executeRetryingBusy(
-        CanonEosOperation.zoomPosition,
-        params: [x, y],
-      );
+    for (final (opcode, params) in canonZoomSteps(
+      level,
+      center,
+      _quirks.liveViewSpace,
+      unzoomed: zoomLevels.first,
+    )) {
+      await _executeRetryingBusy(opcode, params: params);
     }
-    await _executeRetryingBusy(CanonEosOperation.zoom, params: [level]);
   }
 
   /// Polls GetEvent at the remote interval, so changes on the body show
