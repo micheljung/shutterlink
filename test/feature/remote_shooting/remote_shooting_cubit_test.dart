@@ -609,6 +609,40 @@ void main() {
       expect(liveView.calls, ['start']);
     });
 
+    test('a pause queued behind a start asks nothing once detached, nor '
+        'does the close', () async {
+      final liveView = withLiveView();
+      final gate = liveView.startGate = Completer<void>();
+      final starting = start();
+      await pumpEventQueue();
+
+      final pausing = cubit.pause();
+      cubit.detach();
+      gate.complete();
+      await Future.wait([starting, pausing]);
+      await cubit.close();
+
+      expect(remote.calls, ['open']);
+      expect(liveView.calls, ['start']);
+    });
+
+    test('a detach while the pause stops live view leaves the remote open, '
+        'as does a close queued behind it', () async {
+      final liveView = withLiveView();
+      await start();
+      final gate = liveView.stopGate = Completer<void>();
+
+      final pausing = cubit.pause();
+      await pumpEventQueue();
+      final closing = cubit.close();
+      cubit.detach();
+      gate.complete();
+      await Future.wait([pausing, closing]);
+
+      expect(remote.calls, ['open']);
+      expect(liveView.calls, ['start', 'stop']);
+    });
+
     test('a dropped client detaches the cubit', () async {
       final liveView = withLiveView();
       await start();
