@@ -19,6 +19,7 @@ class _CountingClient extends FakeCameraClient {
   int diffs = 0;
   Object? failBaseline;
   Completer<void>? baselineGate;
+  Completer<void>? infoGate;
   final failInfo = <int>{};
 
   @override
@@ -33,6 +34,7 @@ class _CountingClient extends FakeCameraClient {
 
   @override
   Future<CameraObject?> objectInfo(int handle) async {
+    await infoGate?.future;
     if (failInfo.remove(handle)) throw const PtpResponseException(0x1008, 0);
     return super.objectInfo(handle);
   }
@@ -233,6 +235,19 @@ void main() {
       });
     });
 
+    test('is not tried again once the cubit is detached', () {
+      fakeAsync((async) {
+        shootWithFailures(async, 1);
+
+        cubit.detach();
+        async.elapse(RemoteShootingCubit.thumbnailRetryDelay * 3);
+
+        expect(client.thumbnailRequests, [2]);
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
     test('twice shows as failed and is not asked again', () {
       fakeAsync((async) {
         shootWithFailures(async, 2);
@@ -375,6 +390,36 @@ void main() {
       unawaited(cubit.close());
       async.flushMicrotasks();
     });
+  });
+
+  test('detaching stops a pending baseline retry', () {
+    fakeAsync((async) {
+      client.failBaseline = const PtpResponseException(0x2019, 0);
+      unawaited(start());
+      async.flushMicrotasks();
+
+      cubit.detach();
+      async.elapse(RemoteShootingCubit.baselineRetryDelay * 2);
+
+      expect(client.diffs, 1);
+      unawaited(cubit.close());
+      async.flushMicrotasks();
+    });
+  });
+
+  test('a shot that resolves after the detach asks nothing more', () async {
+    await start();
+    final gate = client.infoGate = Completer<void>();
+    client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+    client.emitAdded(2);
+    await pumpEventQueue();
+
+    cubit.detach();
+    gate.complete();
+    await pumpEventQueue();
+
+    expect(cubit.state.latest, isNull);
+    expect(client.thumbnailRequests, isEmpty);
   });
 
   test('closing stops a pending baseline retry', () {
