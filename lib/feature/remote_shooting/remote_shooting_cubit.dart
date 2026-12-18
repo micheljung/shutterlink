@@ -79,13 +79,14 @@ class RemoteShootingState extends Equatable {
   /// What the last trigger answered.
   final TriggerResult? lastTrigger;
 
-  /// Where focus was last asked for.
+  /// Where focus was last asked for, since live view last started.
   final NormalizedPoint? afPoint;
 
   /// The last focus or release found nothing to focus on.
   final bool afFailed;
 
-  /// The camera's live-view magnification, 1 without zoom.
+  /// The camera's live-view magnification, 1 without zoom. A live view
+  /// that stops and starts again is taken to be unmagnified.
   final int zoomLevel;
 
   RemoteShootingState copyWith({
@@ -99,7 +100,7 @@ class RemoteShootingState extends Equatable {
     LiveViewStatus? liveView,
     List<RemoteSettingState>? settings,
     TriggerResult? lastTrigger,
-    NormalizedPoint? afPoint,
+    NormalizedPoint? Function()? afPoint,
     bool? afFailed,
     int? zoomLevel,
   }) => RemoteShootingState(
@@ -113,7 +114,7 @@ class RemoteShootingState extends Equatable {
     liveView: liveView ?? this.liveView,
     settings: settings ?? this.settings,
     lastTrigger: lastTrigger ?? this.lastTrigger,
-    afPoint: afPoint ?? this.afPoint,
+    afPoint: afPoint != null ? afPoint() : this.afPoint,
     afFailed: afFailed ?? this.afFailed,
     zoomLevel: zoomLevel ?? this.zoomLevel,
   );
@@ -282,7 +283,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
       final liveView = _remote.liveView;
       if (liveView == null || _detached || _closing) return;
       _resetFps();
-      _emit(state.copyWith(liveView: LiveViewStatus.running));
+      _emit(_unzoomed(state).copyWith(liveView: LiveViewStatus.running));
       await liveView.start();
     } on CameraDisconnectedException {
       return;
@@ -297,7 +298,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   /// the background.
   Future<void> pause() async {
     if (!_started || _detached || _closing) return;
-    _emit(state.copyWith(liveView: LiveViewStatus.off));
+    _emit(_unzoomed(state).copyWith(liveView: LiveViewStatus.off));
     await _request(open: false);
   }
 
@@ -307,6 +308,11 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
     if (!_started || _detached || _closing) return;
     await _request(open: true);
   }
+
+  /// [state] without zoom or AF point, as a live view that starts over has
+  /// neither.
+  static RemoteShootingState _unzoomed(RemoteShootingState state) =>
+      state.copyWith(zoomLevel: 1, afPoint: () => null, afFailed: false);
 
   /// Stops live view, then closes the remote. Best effort: the camera may
   /// be gone by now.
@@ -414,7 +420,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
 
   /// Focuses on [point]; a failure shows as [RemoteShootingState.afFailed].
   Future<void> focusAt(NormalizedPoint point) async {
-    _emit(state.copyWith(afPoint: point, afFailed: false));
+    _emit(state.copyWith(afPoint: () => point, afFailed: false));
     try {
       await _remote.focusAt(point);
     } on CameraDisconnectedException {

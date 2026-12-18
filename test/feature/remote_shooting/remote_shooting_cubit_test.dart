@@ -766,6 +766,28 @@ void main() {
       await cubit.zoom(10, NormalizedPoint.center);
       expect(cubit.state.zoomLevel, 5);
     });
+
+    for (final (name, restart) in [
+      ('a pause', (RemoteShootingCubit cubit) => cubit.pause()),
+      (
+        'a resume, which starts live view again',
+        (RemoteShootingCubit cubit) {
+          return cubit.resume();
+        },
+      ),
+    ]) {
+      test('$name starts over unzoomed and without an AF point', () async {
+        withLiveView();
+        await start();
+        await cubit.focusAt(const NormalizedPoint(0.2, 0.7));
+        await cubit.zoom(5, NormalizedPoint.center);
+
+        await restart(cubit);
+
+        expect(cubit.state.zoomLevel, 1);
+        expect(cubit.state.afPoint, isNull);
+      });
+    }
   });
 
   group('upright thumbnails', () {
