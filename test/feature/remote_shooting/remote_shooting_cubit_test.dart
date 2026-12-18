@@ -742,6 +742,31 @@ void main() {
       });
     });
 
+    test('a reset starts the average fps over', () {
+      fakeAsync((async) {
+        final liveView = withLiveView();
+        unawaited(start());
+        async.flushMicrotasks();
+        for (var i = 0; i < 10; i++) {
+          async.elapse(const Duration(milliseconds: 100));
+          liveView.add(Uint8List(1));
+          async.flushMicrotasks();
+        }
+        expect(cubit.averageFps, closeTo(10, 0.01));
+
+        cubit.resetFps();
+        expect(cubit.averageFps, 0);
+        async.elapse(const Duration(milliseconds: 500));
+        liveView.add(Uint8List(1));
+        async.flushMicrotasks();
+
+        // One frame in the half second since the reset.
+        expect(cubit.averageFps, closeTo(2, 0.01));
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
     test('a trigger takes no hold of its own, so frames come once the '
         "remote's capture hold is released", () async {
       final liveView = withLiveView();

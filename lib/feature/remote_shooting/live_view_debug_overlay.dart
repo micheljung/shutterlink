@@ -16,7 +16,8 @@ import 'remote_shooting_cubit.dart';
 /// Live-view numbers for the hardware runs: the 30 s fps average the ship
 /// bars are measured by, how long each frame took on the link, and the
 /// live view's own [LiveViewCounters]. Shown only outside release builds.
-/// Copy puts the numbers on the clipboard; Reset counts from zero.
+/// Copy puts the numbers on the clipboard; Reset counts from zero, the
+/// fps average included.
 ///
 /// It is the sole owner of the session's [PtpSession.onTiming] tap while
 /// mounted. A frame arrives right after its own transaction's response, so
@@ -126,6 +127,7 @@ class _LiveViewDebugOverlayState extends State<LiveViewDebugOverlay> {
 
   void _reset() {
     _liveView?.resetCounters();
+    widget.cubit.resetFps();
     _frameCount = 0;
     _lastFrameBytes = null;
     _pending = null;
