@@ -197,6 +197,10 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   Timer? _thumbnailRetry;
   bool _started = false;
 
+  /// Live view was started and has not stopped since: not handed back, and
+  /// no failure stopped it.
+  bool _liveViewOn = false;
+
   /// The last open, hand-back or close, run one after the other so a stop
   /// still running never overtakes the start after it.
   Future<void> _lifecycle = Future.value();
@@ -247,6 +251,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
     _liveFrames = _remote.liveView?.frames.listen(
       _onFrame,
       onError: (Object _) {
+        _liveViewOn = false;
         if (!_detached && !_closing) {
           _emit(state.copyWith(liveView: LiveViewStatus.failed));
         }
@@ -282,12 +287,21 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
       await _remote.open();
       final liveView = _remote.liveView;
       if (liveView == null || _detached || _closing) return;
-      _resetFps();
-      _emit(_unzoomed(state).copyWith(liveView: LiveViewStatus.running));
+      // A start while live view runs does nothing on the camera, which
+      // keeps its magnification; only one from stopped starts over.
+      if (_liveViewOn) {
+        _emit(state.copyWith(liveView: LiveViewStatus.running));
+      } else {
+        _resetFps();
+        _emit(_unzoomed(state).copyWith(liveView: LiveViewStatus.running));
+      }
+      _liveViewOn = true;
       await liveView.start();
     } on CameraDisconnectedException {
+      _liveViewOn = false;
       return;
     } on Exception {
+      _liveViewOn = false;
       if (!_detached && !_closing) {
         _emit(state.copyWith(liveView: LiveViewStatus.failed));
       }
@@ -298,7 +312,6 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   /// the background.
   Future<void> pause() async {
     if (!_started || _detached || _closing) return;
-    _emit(_unzoomed(state).copyWith(liveView: LiveViewStatus.off));
     await _request(open: false);
   }
 
@@ -317,6 +330,8 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   /// Stops live view, then closes the remote. Best effort: the camera may
   /// be gone by now.
   Future<void> _handBack() async {
+    _liveViewOn = false;
+    _emit(_unzoomed(state).copyWith(liveView: LiveViewStatus.off));
     try {
       await _remote.liveView?.stop();
       await _remote.close();

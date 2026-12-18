@@ -163,14 +163,20 @@ class FakeLiveView implements LiveView {
     if (!_holds.isHeld) _frames.add(frame);
   }
 
-  void addError(Object error) => _frames.addError(error);
+  /// Fails live view, which stops it.
+  void addError(Object error) {
+    isRunning = false;
+    _frames.addError(error);
+  }
 
   @override
   Stream<Uint8List> get frames => _frames.stream;
 
+  /// Does nothing while running, as on Canon.
   @override
   Future<void> start() async {
     calls.add('start');
+    if (isRunning) return;
     await startGate?.future;
     final error = startFailure;
     if (error != null) {

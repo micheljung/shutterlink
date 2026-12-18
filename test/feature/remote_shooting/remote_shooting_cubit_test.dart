@@ -840,27 +840,67 @@ void main() {
       expect(cubit.state.zoomLevel, 5);
     });
 
-    for (final (name, restart) in [
-      ('a pause', (RemoteShootingCubit cubit) => cubit.pause()),
-      (
-        'a resume, which starts live view again',
-        (RemoteShootingCubit cubit) {
-          return cubit.resume();
-        },
-      ),
-    ]) {
-      test('$name starts over unzoomed and without an AF point', () async {
-        withLiveView();
-        await start();
-        await cubit.focusAt(const NormalizedPoint(0.2, 0.7));
-        await cubit.zoom(5, NormalizedPoint.center);
-
-        await restart(cubit);
-
-        expect(cubit.state.zoomLevel, 1);
-        expect(cubit.state.afPoint, isNull);
-      });
+    /// Starts Remote with live view, focused and zoomed in.
+    Future<FakeLiveView> zoomedIn() async {
+      final liveView = withLiveView();
+      await start();
+      await cubit.focusAt(const NormalizedPoint(0.2, 0.7));
+      await cubit.zoom(5, NormalizedPoint.center);
+      return liveView;
     }
+
+    test('a pause starts over unzoomed and without an AF point', () async {
+      await zoomedIn();
+
+      await cubit.pause();
+
+      expect(cubit.state.zoomLevel, 1);
+      expect(cubit.state.afPoint, isNull);
+    });
+
+    test('a resume after a pause starts over unzoomed', () async {
+      await zoomedIn();
+      await cubit.pause();
+
+      await cubit.resume();
+
+      expect(cubit.state.liveView, LiveViewStatus.running);
+      expect(cubit.state.zoomLevel, 1);
+      expect(cubit.state.afPoint, isNull);
+    });
+
+    test('a resume while live view runs, as after the notification shade, '
+        'keeps zoom and AF point', () async {
+      await zoomedIn();
+
+      await cubit.resume();
+
+      expect(cubit.state.liveView, LiveViewStatus.running);
+      expect(cubit.state.zoomLevel, 5);
+      expect(cubit.state.afPoint, const NormalizedPoint(0.2, 0.7));
+    });
+
+    test('a pause a resume supersedes keeps zoom and AF point', () async {
+      final liveView = await zoomedIn();
+
+      await Future.wait([cubit.pause(), cubit.resume()]);
+
+      expect(liveView.calls, ['start', 'start']);
+      expect(cubit.state.liveView, LiveViewStatus.running);
+      expect(cubit.state.zoomLevel, 5);
+      expect(cubit.state.afPoint, const NormalizedPoint(0.2, 0.7));
+    });
+
+    test('a resume after a failed live view starts over unzoomed', () async {
+      final liveView = await zoomedIn();
+      liveView.addError(const PtpResponseException(0x9153, 0x2002));
+      await pumpEventQueue();
+
+      await cubit.resume();
+
+      expect(cubit.state.zoomLevel, 1);
+      expect(cubit.state.afPoint, isNull);
+    });
   });
 
   group('upright thumbnails', () {
