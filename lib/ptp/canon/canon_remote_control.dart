@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import '../camera_client.dart';
@@ -36,11 +37,15 @@ const canonZoomLevels = [1, 5, 10];
 /// and that the position names the centre of the AF frame or magnified
 /// area. The EOS R answered OK to the centre (3360, 2240), but nobody saw
 /// where the frame went. If it wants another scale, or the frame's
-/// top-left corner, change it here.
+/// top-left corner, change it here. The far edges map to the last pixel,
+/// not one past it.
 ({int x, int y}) canonLiveViewPosition(
   NormalizedPoint point,
   ({int width, int height}) space,
-) => (x: (point.x * space.width).round(), y: (point.y * space.height).round());
+) => (
+  x: min((point.x * space.width).round(), space.width - 1),
+  y: min((point.y * space.height).round(), space.height - 1),
+);
 
 /// The commands, in order, that magnify live view to [level] around
 /// [center]: ZoomPosition first, then Zoom. Going back to [unzoomed] needs
@@ -255,7 +260,8 @@ class CanonRemoteControl implements RemoteControl {
   Stream<void> get captureStarted => _captureStarted.stream;
 
   /// 0xC18B back to 0 after a capture. The EOS R sends 0xC185 as the
-  /// capture starts, before the file is on the card; only now is it there.
+  /// capture starts, before the file is on the card; by now it is expected
+  /// to be there, and the periodic diff is the backstop.
   @override
   Stream<void> get captureEnded => _captureEnded.stream;
 

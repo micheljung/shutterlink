@@ -127,8 +127,9 @@ abstract interface class RemoteControl {
   Stream<void> get captureStarted;
 
   /// A capture that [captureStarted] reported is over and the camera is
-  /// idle again; by then the shot is on the card. Empty for cameras that do
-  /// not report it.
+  /// idle again; by then the shot is expected to be on the card, but a
+  /// periodic diff is the backstop. Empty for cameras that do not report
+  /// it.
   Stream<void> get captureEnded;
 
   /// Takes a single shot, whatever the drive mode.
