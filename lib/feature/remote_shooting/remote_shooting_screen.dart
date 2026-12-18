@@ -126,11 +126,16 @@ class _RemoteShootingViewState extends State<_RemoteShootingView> {
   /// Resumes once the first frame back has been built: in the background
   /// no frames are, so until then the tree may still name a client that
   /// dropped meanwhile. While the camera reconnects there is no client to
-  /// resume on.
+  /// resume on, and an app gone to the background again before that frame
+  /// stays paused.
   void _resume() {
     final binding = WidgetsBinding.instance;
     binding.addPostFrameCallback((_) {
-      if (mounted && _attached) unawaited(_cubit.resume());
+      if (mounted &&
+          _attached &&
+          binding.lifecycleState == AppLifecycleState.resumed) {
+        unawaited(_cubit.resume());
+      }
     });
     binding.ensureVisualUpdate();
   }

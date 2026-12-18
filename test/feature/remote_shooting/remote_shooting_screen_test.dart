@@ -806,6 +806,27 @@ void main() {
       expect(remote.calls, ['open', 'close', 'open']);
     });
 
+    testWidgets('a foreground left again before its first frame stays '
+        'handed back', (tester) async {
+      await pumpScreen(tester);
+      await background(tester);
+
+      for (final state in const [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump();
+
+      expect(liveView.calls, ['start', 'stop', 'stop']);
+      expect(remote.calls, ['open', 'close', 'close']);
+    });
+
     testWidgets('while reconnecting, the foreground and leaving ask nothing '
         'of the dead client', (tester) async {
       await pumpScreen(tester);
