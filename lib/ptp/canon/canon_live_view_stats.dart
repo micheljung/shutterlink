@@ -1,11 +1,9 @@
-import 'dart:async';
 import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:clock/clock.dart';
 import 'package:collection/collection.dart';
 
-import '../camera_client.dart';
 import '../ptp_session.dart';
 import 'canon_constants.dart';
 import 'canon_live_view.dart';
@@ -33,11 +31,6 @@ extension CanonLiveViewLoopCounts on CanonLiveViewLoop {
 String milliseconds(Duration? duration) => duration == null
     ? '-'
     : '${(duration.inMicroseconds / Duration.microsecondsPerMillisecond).toStringAsFixed(_millisecondDecimals)} ms';
-
-/// Whether [error] is the session watchdog cutting a silent transaction.
-bool _isWatchdogAbort(Object error) =>
-    error is TimeoutException ||
-    (error is CameraDisconnectedException && error.cause is TimeoutException);
 
 Duration? meanDuration(List<Duration> values) => values.isEmpty
     ? null
@@ -194,7 +187,7 @@ class LiveViewStats {
 
   /// Counts [error] if it is a watchdog abort.
   void recordError(Object error) {
-    if (_isWatchdogAbort(error)) _watchdogAborts++;
+    if (isWatchdogAbort(error)) _watchdogAborts++;
   }
 
   void retireLoop(LiveViewCounts counts) {
