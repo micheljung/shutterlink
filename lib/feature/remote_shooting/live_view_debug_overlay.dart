@@ -1,20 +1,22 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../ptp/ptp_camera_client.dart';
 import '../../ptp/ptp_session.dart';
+import '../../ptp/remote_control.dart';
 import '../../ptpip/camera_client.dart';
 import '../spacing.dart';
 import 'remote_shooting_cubit.dart';
 
 /// Live-view numbers for the hardware runs: the 30 s fps average the ship
-/// bars are measured by, and how long each frame took on the link. Shown
-/// only outside release builds.
+/// bars are measured by, how long each frame took on the link, and the
+/// live view's own [LiveViewCounters]. Shown only outside release builds.
+/// Copy puts the numbers on the clipboard; Reset counts from zero.
 ///
 /// It is the sole owner of the session's [PtpSession.onTiming] tap while
 /// mounted. A frame arrives right after its own transaction's response, so
@@ -28,6 +30,9 @@ class LiveViewDebugOverlay extends StatefulWidget {
 
   /// How often the numbers refresh while frames come.
   static const refreshInterval = Duration(milliseconds: 500);
+
+  static const copyLabel = 'Copy stats';
+  static const resetLabel = 'Reset';
 
   final CameraClient client;
   final RemoteShootingCubit cubit;
@@ -44,6 +49,7 @@ class _LiveViewDebugOverlayState extends State<LiveViewDebugOverlay> {
   static const _bytesPerKilobyte = 1024;
 
   PtpSession? _session;
+  LiveView? get _liveView => widget.client.remoteControl?.liveView;
   StreamSubscription<Uint8List>? _frames;
   Timer? _refresh;
   PtpTiming? _pending;
@@ -112,8 +118,20 @@ class _LiveViewDebugOverlayState extends State<LiveViewDebugOverlay> {
     return 'mean ${_ms(mean)}, p95 ${_ms(p95)}';
   }
 
+  void _reset() {
+    _liveView?.resetCounters();
+    _frameCount = 0;
+    _lastFrameBytes = null;
+    _pending = null;
+    _firstByte.clear();
+    _transfer.clear();
+    _overhead.clear();
+    setState(() {});
+  }
+
   String get _text {
     final bytes = _lastFrameBytes;
+    final counters = _liveView?.counters ?? LiveViewCounters.zero;
     return [
       'FPS       ${widget.cubit.averageFps.toStringAsFixed(1)} '
           '(${RemoteShootingCubit.fpsWindow.inSeconds} s avg)',
@@ -122,27 +140,52 @@ class _LiveViewDebugOverlayState extends State<LiveViewDebugOverlay> {
       'TTFB      ${_spread(_firstByte)}',
       'Transfer  ${_spread(_transfer)}',
       'Overhead  ${_spread(_overhead)}',
+      'Not ready ${counters.notReady}',
+      'Busy      ${counters.busy}',
+      'Errors    ${counters.errors}',
+      'Watchdog  ${counters.watchdogAborts}',
     ].join('\n');
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return IgnorePointer(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surface.withValues(alpha: _overlayAlpha),
-          borderRadius: BorderRadius.circular(_overlayRadius),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(Spacing.small),
-          child: Text(
-            _text,
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontFamily: 'monospace',
-              fontFeatures: const [ui.FontFeature.tabularFigures()],
+    final text = _text;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface.withValues(alpha: _overlayAlpha),
+        borderRadius: BorderRadius.circular(_overlayRadius),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(Spacing.small),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            IgnorePointer(
+              child: Text(
+                text,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontFamily: 'monospace',
+                  fontFeatures: const [ui.FontFeature.tabularFigures()],
+                ),
+              ),
             ),
-          ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton(
+                  onPressed: () =>
+                      unawaited(Clipboard.setData(ClipboardData(text: _text))),
+                  child: const Text(LiveViewDebugOverlay.copyLabel),
+                ),
+                TextButton(
+                  onPressed: _reset,
+                  child: const Text(LiveViewDebugOverlay.resetLabel),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

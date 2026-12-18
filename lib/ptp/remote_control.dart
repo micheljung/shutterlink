@@ -148,6 +148,49 @@ abstract interface class RemoteControl {
   Future<void> close();
 }
 
+/// What a live view counted since it was made or its counters were last
+/// reset, for measuring it. A camera that cannot tell reports zeros.
+class LiveViewCounters extends Equatable {
+  const LiveViewCounters({
+    this.notReady = 0,
+    this.busy = 0,
+    this.errors = 0,
+    this.watchdogAborts = 0,
+  });
+
+  static const zero = LiveViewCounters();
+
+  /// Frame requests the camera answered without a new frame, as Canon's
+  /// 0xA102.
+  final int notReady;
+
+  /// Frame requests the camera answered busy.
+  final int busy;
+
+  /// Failures that stopped live view, a refused start included.
+  final int errors;
+
+  /// Of [errors], the transactions the session watchdog cut off.
+  final int watchdogAborts;
+
+  LiveViewCounters operator +(LiveViewCounters other) => LiveViewCounters(
+    notReady: notReady + other.notReady,
+    busy: busy + other.busy,
+    errors: errors + other.errors,
+    watchdogAborts: watchdogAborts + other.watchdogAborts,
+  );
+
+  LiveViewCounters operator -(LiveViewCounters other) => LiveViewCounters(
+    notReady: notReady - other.notReady,
+    busy: busy - other.busy,
+    errors: errors - other.errors,
+    watchdogAborts: watchdogAborts - other.watchdogAborts,
+  );
+
+  @override
+  List<Object?> get props => [notReady, busy, errors, watchdogAborts];
+}
+
 /// The camera's live view.
 abstract interface class LiveView {
   /// JPEG frames, across [start] and [stop]. A failure arrives as an error,
@@ -168,6 +211,12 @@ abstract interface class LiveView {
   /// Pauses frames until the returned release is called. Holds nest: frames
   /// run only while none is outstanding. Releasing twice does nothing.
   void Function() hold();
+
+  /// Counted across every [start] since the last [resetCounters].
+  LiveViewCounters get counters;
+
+  /// Counts from zero again.
+  void resetCounters();
 }
 
 /// Reference-counted pauses, as [LiveView.hold] hands them out.

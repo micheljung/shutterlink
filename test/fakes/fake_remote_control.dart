@@ -188,6 +188,12 @@ class FakeLiveView implements LiveView {
   double? fpsCap;
 
   @override
+  LiveViewCounters counters = LiveViewCounters.zero;
+
+  @override
+  void resetCounters() => counters = LiveViewCounters.zero;
+
+  @override
   void Function() hold() {
     holdsTaken++;
     return _holds.hold();

@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -725,6 +725,52 @@ void main() {
     ) async {
       await pumpScreen(tester);
       expect(find.textContaining('FPS'), findsOneWidget);
+    });
+
+    testWidgets('the debug overlay shows the live-view counters, copies the '
+        'stats and resets them', (tester) async {
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied.add((call.arguments as Map)['text'] as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      liveView.counters = const LiveViewCounters(
+        notReady: 12,
+        busy: 3,
+        errors: 2,
+        watchdogAborts: 1,
+      );
+      await pumpScreen(tester);
+
+      for (final line in [
+        'Not ready 12',
+        'Busy      3',
+        'Errors    2',
+        'Watchdog  1',
+      ]) {
+        expect(find.textContaining(line), findsOneWidget);
+      }
+
+      await tester.tap(find.text(LiveViewDebugOverlay.copyLabel));
+      await tester.pump();
+      expect(copied.single, contains('Not ready 12'));
+      expect(copied.single, contains('FPS'));
+
+      await tester.tap(find.text(LiveViewDebugOverlay.resetLabel));
+      await tester.pump();
+      expect(liveView.counters, LiveViewCounters.zero);
+      expect(find.textContaining('Not ready 0'), findsOneWidget);
     });
 
     testWidgets('screenshots can hide the debug overlay', (tester) async {

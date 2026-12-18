@@ -577,6 +577,9 @@ class CanonLiveView implements LiveView {
   final _frames = StreamController<Uint8List>.broadcast();
   CanonLiveViewLoop? _loop;
 
+  /// The counts of loops before [_loop], less those before the last reset.
+  LiveViewCounters _counted = LiveViewCounters.zero;
+
   /// The last start or stop; the next one waits for it, so the property
   /// changes of two loops never interleave.
   Future<void> _pending = Future.value();
@@ -607,7 +610,10 @@ class CanonLiveView implements LiveView {
     if (previous != null && !previous.isStopping) {
       return;
     }
-    await previous?.stop();
+    if (previous != null) {
+      await previous.stop();
+      _counted += _countersOf(previous);
+    }
     final loop = _loop = CanonLiveViewLoop(
       _session,
       output: output,
@@ -619,11 +625,37 @@ class CanonLiveView implements LiveView {
         if (!_frames.isClosed) _frames.add(frame);
       },
       onError: (Object error, StackTrace stackTrace) {
+        _countWatchdog(error);
         if (!_frames.isClosed) _frames.addError(error, stackTrace);
       },
     );
-    await loop.start();
+    try {
+      await loop.start();
+    } catch (error) {
+      _countWatchdog(error);
+      rethrow;
+    }
   }
+
+  void _countWatchdog(Object error) {
+    if (isWatchdogAbort(error)) {
+      _counted += const LiveViewCounters(watchdogAborts: 1);
+    }
+  }
+
+  static LiveViewCounters _countersOf(CanonLiveViewLoop? loop) => loop == null
+      ? LiveViewCounters.zero
+      : LiveViewCounters(
+          notReady: loop.notReadyCount,
+          busy: loop.busyCount,
+          errors: loop.errorCount,
+        );
+
+  @override
+  LiveViewCounters get counters => _counted + _countersOf(_loop);
+
+  @override
+  void resetCounters() => _counted = LiveViewCounters.zero - _countersOf(_loop);
 
   @override
   double? get fpsCap => _fpsCap;

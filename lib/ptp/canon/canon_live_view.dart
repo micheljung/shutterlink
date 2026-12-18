@@ -24,6 +24,11 @@ const _backoffGrowth = 2;
 const canonLiveViewBusyAttempts = 3;
 const canonLiveViewBusyRetryDelay = Duration(milliseconds: 100);
 
+/// Whether [error] is the session watchdog cutting a silent transaction.
+bool isWatchdogAbort(Object error) =>
+    error is TimeoutException ||
+    (error is CameraDisconnectedException && error.cause is TimeoutException);
+
 /// The JPEG payloads in a GetViewFinderData response. Its records are
 /// `u32 length, u32 type, payload`; a malformed record ends the list.
 List<Uint8List> canonViewFinderJpegs(Uint8List data) {

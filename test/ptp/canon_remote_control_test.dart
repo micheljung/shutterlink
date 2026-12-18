@@ -1019,6 +1019,42 @@ void main() {
       expect(await frame, hasLength(8));
     });
 
+    test('counters add up across restarts until reset', () async {
+      final device = _device();
+      final liveView = (await _connect(device)).remoteControl!.liveView!;
+      expect(liveView.counters, LiveViewCounters.zero);
+      final error = liveView.frames.first.timeout(_deadline);
+      device.viewFinderCodes.addAll([
+        CanonEosResponseCode.deviceNotReady,
+        PtpResponseCode.deviceBusy,
+        PtpResponseCode.deviceBusy,
+        PtpResponseCode.generalError,
+      ]);
+      await liveView.start();
+      await expectLater(error, throwsA(isA<PtpResponseException>()));
+      await Future<void>.delayed(_settle);
+
+      expect(
+        liveView.counters,
+        const LiveViewCounters(notReady: 1, busy: 2, errors: 1),
+      );
+
+      device.viewFinderCodes.add(PtpResponseCode.deviceBusy);
+      await liveView.start();
+      await _until(() => liveView.counters.busy == 3);
+      expect(liveView.counters.errors, 1);
+
+      liveView.resetCounters();
+      expect(liveView.counters.busy, 0);
+      expect(liveView.counters.errors, 0);
+      await liveView.stop();
+      device.responseOverrides[CanonEosOperation.setDevicePropValueEx] =
+          PtpResponseCode.generalError;
+      await expectLater(liveView.start(), throwsA(isA<PtpResponseException>()));
+      expect(liveView.counters.errors, 1);
+      expect(liveView.counters.watchdogAborts, 0);
+    });
+
     test('an fps cap spaces the frames', () async {
       const fps = 10.0;
       final device = _device();
