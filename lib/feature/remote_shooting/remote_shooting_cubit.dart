@@ -397,7 +397,8 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
     _handles = detector.handles.listen(_resolve);
     _captures = _remote.captureStarted.listen((_) => detector.requestDiff());
     // 0xC185 comes as the capture starts, before the file is on the card;
-    // the end of the capture is when it is there.
+    // by the end of the capture it is expected to be there. The periodic
+    // diff is the backstop.
     _captureEnds = _remote.captureEnded.listen((_) => detector.requestDiff());
     detector.start();
     _emit(state.copyWith(ready: true));

@@ -1174,8 +1174,12 @@ void main() {
         y: 0,
       ));
       expect(canonLiveViewPosition(const NormalizedPoint(1, 0.25), space), (
-        x: 6720,
+        x: 6719,
         y: 1120,
+      ));
+      expect(canonLiveViewPosition(const NormalizedPoint(0.25, 1), space), (
+        x: 1680,
+        y: 4479,
       ));
     });
 
@@ -1249,7 +1253,7 @@ void main() {
       await remote.focusAt(const NormalizedPoint(1, 0));
 
       expect(_calls(device), [
-        [CanonEosOperation.zoomPosition, canonEosRLiveViewSpace.width, 0],
+        [CanonEosOperation.zoomPosition, canonEosRLiveViewSpace.width - 1, 0],
         [CanonEosOperation.doAf],
       ]);
     });
