@@ -1126,6 +1126,44 @@ void main() {
   });
 
   group('touch AF and zoom', () {
+    test('a live-view point is in sensor pixels from the top left', () {
+      const space = (width: 6720, height: 4480);
+
+      expect(canonLiveViewPosition(NormalizedPoint.center, space), (
+        x: 3360,
+        y: 2240,
+      ));
+      expect(canonLiveViewPosition(const NormalizedPoint(0, 0), space), (
+        x: 0,
+        y: 0,
+      ));
+      expect(canonLiveViewPosition(const NormalizedPoint(1, 0.25), space), (
+        x: 6720,
+        y: 1120,
+      ));
+    });
+
+    test('zooming in positions first; zooming out only zooms', () {
+      const space = (width: 100, height: 50);
+      List<List<int>> steps(int level, NormalizedPoint center) => [
+        for (final (opcode, params) in canonZoomSteps(
+          level,
+          center,
+          space,
+          unzoomed: 1,
+        ))
+          [opcode, ...params],
+      ];
+
+      expect(steps(5, const NormalizedPoint(0.5, 0.2)), [
+        [CanonEosOperation.zoomPosition, 50, 10],
+        [CanonEosOperation.zoom, 5],
+      ]);
+      expect(steps(1, NormalizedPoint.center), [
+        [CanonEosOperation.zoom, 1],
+      ]);
+    });
+
     test(
       'focusAt moves the AF frame in sensor coordinates, then focuses',
       () async {
