@@ -141,7 +141,9 @@ class RemoteShootingState extends Equatable {
 ///
 /// [start] switches the camera to remote use and starts live view; [pause]
 /// and [resume] follow the app to the background and back; [close] hands
-/// the camera back. Once [detach]ed, or once the client is gone, nothing
+/// the camera back. They run one after the other, and of those still
+/// waiting only the last runs, so a quick background and foreground ends
+/// with the camera taken. Once [detach]ed, or once the client is gone, nothing
 /// more is asked of the camera.
 ///
 /// The shot after a release is found by a diff of the newest folder, run at
@@ -194,6 +196,15 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   Timer? _thumbnailRetry;
   bool _started = false;
 
+  /// The last open, hand-back or close, run one after the other so a stop
+  /// still running never overtakes the start after it.
+  Future<void> _lifecycle = Future.value();
+
+  /// Bumped by [start], [pause], [resume] and [close]; a queued request
+  /// that is no longer the latest is skipped, so the last one wins, and
+  /// [close] always does.
+  int _lifecycleRequest = 0;
+
   /// [close] has begun; [isClosed] turns true only once it is done.
   bool _closing = false;
 
@@ -240,11 +251,32 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
         }
       },
     );
-    await Future.wait([_open(), _takeBaseline()]);
+    await Future.wait([_request(open: true), _takeBaseline()]);
+  }
+
+  /// Queues opening the remote ([open]) or handing it back. Runs once the
+  /// requests before it are done, and only if no later one came meanwhile.
+  Future<void> _request({required bool open}) {
+    final request = ++_lifecycleRequest;
+    return _queue(() async {
+      if (request != _lifecycleRequest) return;
+      if (open) {
+        await _open();
+      } else {
+        await _handBack();
+      }
+    });
+  }
+
+  Future<void> _queue(Future<void> Function() step) {
+    final run = _lifecycle.then((_) => step());
+    _lifecycle = run.then<void>((_) {}, onError: (_) {});
+    return run;
   }
 
   /// Opens the remote and starts its live view.
   Future<void> _open() async {
+    if (_detached || _closing) return;
     try {
       await _remote.open();
       final liveView = _remote.liveView;
@@ -266,14 +298,14 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   Future<void> pause() async {
     if (!_started || _detached || _closing) return;
     _emit(state.copyWith(liveView: LiveViewStatus.off));
-    await _handBack();
+    await _request(open: false);
   }
 
   /// Opens the remote and starts live view again, after [pause] or a live
   /// view that failed.
   Future<void> resume() async {
     if (!_started || _detached || _closing) return;
-    await _open();
+    await _request(open: true);
   }
 
   /// Stops live view, then closes the remote. Best effort: the camera may
@@ -575,7 +607,9 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
     _thumbnailRetry?.cancel();
     // Stops the detector's timer before the first await.
     final detector = _detector?.close();
-    if (handBack) await _handBack();
+    // After whatever runs now, and ahead of every request still queued.
+    _lifecycleRequest++;
+    if (handBack) await _queue(_handBack);
     await _liveFrames?.cancel();
     await _settingChanges?.cancel();
     await _handles?.cancel();
