@@ -44,7 +44,7 @@ class FakeRemoteControl implements RemoteControl {
   /// Every [set], in order.
   final sets = <(RemoteSetting, int)>[];
 
-  /// Thrown by the next [set], [focusAt] or [zoom].
+  /// Thrown by the next [set], [focusAt], [zoom] or [close].
   Object? callFailure;
 
   /// Every [focusAt], in order.
@@ -129,7 +129,10 @@ class FakeRemoteControl implements RemoteControl {
   Future<void> open() async => calls.add('open');
 
   @override
-  Future<void> close() async => calls.add('close');
+  Future<void> close() async {
+    calls.add('close');
+    _failIfAsked();
+  }
 }
 
 /// Live view that sends the frames the test adds.

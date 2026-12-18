@@ -3,10 +3,12 @@ import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shutterlink/feature/gallery/thumbnail_cache.dart';
 import 'package:shutterlink/feature/remote_shooting/remote_shooting_cubit.dart';
 import 'package:shutterlink/ptp/remote_control.dart';
 import 'package:shutterlink/ptpip/camera_client.dart';
 
+import '../../fakes/exif_jpeg.dart';
 import '../../fakes/fake_camera_client.dart';
 import '../../fakes/fake_cr3.dart';
 import '../../fakes/fake_remote_control.dart';
@@ -44,7 +46,9 @@ void main() {
   late RemoteShootingCubit cubit;
 
   setUp(() {
-    client = _CountingClient([cameraObject(1, 'IMG_0001.JPG')]);
+    client = _CountingClient([cameraObject(1, 'IMG_0001.JPG')])
+      // Turning thumbnails upright has tests of its own.
+      ..thumbnailsUpright = true;
     remote = FakeRemoteControl();
     client.remoteControl = remote;
   });
@@ -53,13 +57,25 @@ void main() {
     if (!cubit.isClosed) await cubit.close();
   });
 
-  Future<void> start() async {
+  Future<void> start({ThumbnailCache? cache}) async {
     cubit = RemoteShootingCubit(
       client,
       settleDelay: _settle,
       detectorInterval: const Duration(days: 1),
+      thumbnailCache: cache,
     );
     await cubit.start();
+  }
+
+  /// A remote with live view, touch AF and zoom.
+  FakeLiveView withLiveView() {
+    final liveView = FakeLiveView();
+    client.remoteControl = remote = FakeRemoteControl(
+      liveView: liveView,
+      canTouchAf: true,
+      zoomLevels: const [1, 5, 10],
+    );
+    return liveView;
   }
 
   /// Puts [object] on the card when the next release fires.
@@ -406,5 +422,366 @@ void main() {
     await cubit.start();
 
     expect(client.diffs, 1);
+  });
+
+  group('lifecycle', () {
+    test('start opens the remote and starts live view; close stops live '
+        'view, then closes the remote', () async {
+      final liveView = withLiveView();
+      await start();
+
+      expect(remote.calls, ['open']);
+      expect(liveView.calls, ['start']);
+      expect(cubit.state.liveView, LiveViewStatus.running);
+
+      await cubit.close();
+      expect(liveView.calls, ['start', 'stop']);
+      expect(remote.calls, ['open', 'close']);
+    });
+
+    test('pause hands the camera back; resume takes it again', () async {
+      final liveView = withLiveView();
+      await start();
+
+      await cubit.pause();
+      expect(cubit.state.liveView, LiveViewStatus.off);
+      expect(liveView.calls, ['start', 'stop']);
+      expect(remote.calls, ['open', 'close']);
+
+      await cubit.resume();
+      expect(cubit.state.liveView, LiveViewStatus.running);
+      expect(liveView.calls, ['start', 'stop', 'start']);
+      expect(remote.calls, ['open', 'close', 'open']);
+    });
+
+    test('a demo camera without live view still opens', () async {
+      await start();
+
+      expect(remote.calls, ['open']);
+      expect(cubit.state.liveView, LiveViewStatus.off);
+    });
+
+    test('once detached, as while reconnecting, nothing is asked of the '
+        'camera, resume included', () async {
+      final liveView = withLiveView();
+      await start();
+
+      cubit.detach();
+      await cubit.resume();
+      await cubit.pause();
+      await cubit.close();
+
+      expect(remote.calls, ['open']);
+      expect(liveView.calls, ['start']);
+    });
+
+    test('a dropped client detaches the cubit', () async {
+      final liveView = withLiveView();
+      await start();
+
+      client.simulateDisconnect();
+      await pumpEventQueue();
+      await cubit.close();
+
+      expect(remote.calls, ['open']);
+      expect(liveView.calls, ['start']);
+    });
+
+    test('a cubit detached before it starts asks nothing', () async {
+      final liveView = withLiveView();
+      cubit = RemoteShootingCubit(client)..detach();
+
+      await cubit.start();
+      await cubit.close();
+
+      expect(remote.calls, isEmpty);
+      expect(liveView.calls, isEmpty);
+      expect(client.diffs, 0);
+    });
+
+    test('a camera gone while closing does not fail the close', () async {
+      withLiveView();
+      await start();
+      remote.callFailure = const CameraDisconnectedException();
+
+      await cubit.close();
+      expect(remote.calls, ['open', 'close']);
+      expect(remote.callFailure, isNull);
+      expect(cubit.isClosed, isTrue);
+    });
+  });
+
+  group('live view', () {
+    test(
+      'frames are passed on, and an error shows as failed until resumed',
+      () async {
+        final liveView = withLiveView();
+        await start();
+        final frames = <Uint8List>[];
+        cubit.frames.listen(frames.add);
+
+        liveView.add(Uint8List.fromList([1]));
+        await pumpEventQueue();
+        expect(frames, [
+          [1],
+        ]);
+
+        liveView.addError(const PtpResponseException(0x9153, 0x2002));
+        await pumpEventQueue();
+        expect(cubit.state.liveView, LiveViewStatus.failed);
+
+        await cubit.resume();
+        expect(cubit.state.liveView, LiveViewStatus.running);
+      },
+    );
+
+    test('a refused start shows as failed', () async {
+      final liveView = withLiveView()
+        ..startFailure = const PtpResponseException(0x9110, 0x2019);
+      await start();
+
+      expect(cubit.state.liveView, LiveViewStatus.failed);
+      expect(liveView.calls, ['start']);
+    });
+
+    test('the average fps rolls over the last 30 s', () {
+      fakeAsync((async) {
+        final liveView = withLiveView();
+        unawaited(start());
+        async.flushMicrotasks();
+        expect(cubit.averageFps, 0);
+
+        // 10 fps for 10 s: the average is over those 10 s.
+        for (var i = 0; i < 100; i++) {
+          async.elapse(const Duration(milliseconds: 100));
+          liveView.add(Uint8List(1));
+          async.flushMicrotasks();
+        }
+        expect(cubit.averageFps, closeTo(10, 0.01));
+
+        // Then 20 fps for 30 s: the first 10 s have rolled out.
+        for (var i = 0; i < 600; i++) {
+          async.elapse(const Duration(milliseconds: 50));
+          liveView.add(Uint8List(1));
+          async.flushMicrotasks();
+        }
+        expect(cubit.averageFps, closeTo(20, 0.01));
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('a trigger takes no hold of its own, so frames come once the '
+        "remote's capture hold is released", () async {
+      final liveView = withLiveView();
+      await start();
+      shootsInto(cameraObject(2, 'IMG_0002.JPG'));
+      final frames = <Uint8List>[];
+      cubit.frames.listen(frames.add);
+
+      expect(await cubit.trigger(), TriggerResult.fired);
+      await pumpEventQueue();
+      liveView.add(Uint8List.fromList([7]));
+      await pumpEventQueue();
+
+      expect(cubit.state.thumbnail, Uint8List.fromList([2]));
+      expect(liveView.holdsTaken, 0);
+      expect(liveView.isHeld, isFalse);
+      expect(frames, [
+        [7],
+      ]);
+    });
+  });
+
+  test('a capture that ends diffs at once, as the shot is on the card only '
+      'then', () async {
+    await start();
+    final diffs = client.diffs;
+    client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+
+    remote.emitCaptureEnded();
+    await pumpEventQueue();
+
+    expect(client.diffs, diffs + 1);
+    expect(cubit.state.latest?.jpeg?.handle, 2);
+  });
+
+  group('settings', () {
+    const iso400 = RemoteSettingState(
+      setting: RemoteSetting.iso,
+      value: RemoteSettingValue(0x58, '400'),
+      allowed: [
+        RemoteSettingValue(0x48, '100'),
+        RemoteSettingValue(0x58, '400'),
+      ],
+      locked: false,
+    );
+    const tvLocked = RemoteSettingState(
+      setting: RemoteSetting.shutterSpeed,
+      value: RemoteSettingValue(0x60, '1/60'),
+      allowed: [],
+      locked: true,
+    );
+
+    test(
+      'show what the camera reports, in order, and follow the body',
+      () async {
+        remote.states[RemoteSetting.iso] = iso400;
+        await start();
+        expect(cubit.state.settings, [iso400]);
+
+        remote.report(tvLocked);
+        await pumpEventQueue();
+        expect(cubit.state.settings, [tvLocked, iso400]);
+        expect(cubit.state.settings.first.locked, isTrue);
+      },
+    );
+
+    test('a change is sent to the camera', () async {
+      remote.states[RemoteSetting.iso] = iso400;
+      await start();
+
+      await cubit.set(RemoteSetting.iso, 0x48);
+      expect(remote.sets, [(RemoteSetting.iso, 0x48)]);
+    });
+  });
+
+  group('touch AF', () {
+    test('focuses where asked', () async {
+      withLiveView();
+      await start();
+
+      await cubit.focusAt(const NormalizedPoint(0.2, 0.7));
+
+      expect(remote.focusPoints, [const NormalizedPoint(0.2, 0.7)]);
+      expect(cubit.state.afPoint, const NormalizedPoint(0.2, 0.7));
+      expect(cubit.state.afFailed, isFalse);
+    });
+
+    test('a refused focus shows as failed; the next tap clears it', () async {
+      withLiveView();
+      await start();
+      remote.callFailure = const PtpResponseException(0x9154, 0x2002);
+
+      await cubit.focusAt(NormalizedPoint.center);
+      expect(cubit.state.afFailed, isTrue);
+
+      await cubit.focusAt(const NormalizedPoint(0.1, 0.1));
+      expect(cubit.state.afFailed, isFalse);
+    });
+
+    test('a focus cut off by a disconnect is no AF failure', () async {
+      withLiveView();
+      await start();
+      remote.callFailure = const CameraDisconnectedException();
+
+      await cubit.focusAt(NormalizedPoint.center);
+      expect(cubit.state.afFailed, isFalse);
+    });
+
+    test('a release that finds no focus shows as afFailed', () async {
+      await start();
+      remote.results.add(TriggerResult.afFailed);
+
+      expect(await cubit.trigger(), TriggerResult.afFailed);
+      expect(cubit.state.lastTrigger, TriggerResult.afFailed);
+      expect(cubit.state.afFailed, isTrue);
+
+      expect(await cubit.trigger(), TriggerResult.fired);
+      expect(cubit.state.afFailed, isFalse);
+    });
+  });
+
+  group('zoom', () {
+    test('a level the camera takes shows; one it refuses does not', () async {
+      withLiveView();
+      await start();
+
+      await cubit.zoom(5, const NormalizedPoint(0.3, 0.4));
+      expect(cubit.state.zoomLevel, 5);
+      expect(remote.zooms, [(5, const NormalizedPoint(0.3, 0.4))]);
+
+      remote.callFailure = const PtpResponseException(0x9158, 0x2002);
+      await cubit.zoom(10, NormalizedPoint.center);
+      expect(cubit.state.zoomLevel, 5);
+    });
+  });
+
+  group('upright thumbnails', () {
+    late MemoryThumbnailCache cache;
+
+    setUp(() {
+      client.thumbnailsUpright = false;
+      cache = MemoryThumbnailCache();
+    });
+
+    test('a portrait JPEG is turned by its own orientation, which the grid '
+        'then knows too', () async {
+      final jpeg = exifJpeg(orientation: 6);
+      final object = cameraObject(2, 'IMG_0002.JPG', size: jpeg.length);
+      client
+        ..objects.add(object)
+        ..contentOverrides[2] = jpeg;
+      await start(cache: cache);
+
+      client.emitAdded(2);
+      await pumpEventQueue();
+
+      expect(cubit.state.thumbnail, Uint8List.fromList([2]));
+      expect(cubit.state.thumbnailTurns, 1);
+      expect(client.requestedOffsets[2], [0]);
+      expect(cache.turnsOf(object), 1);
+    });
+
+    test('turns the grid already knows need no read', () async {
+      final object = cameraObject(2, 'IMG_0002.JPG');
+      await cache.rememberTurns(object, 3);
+      client.objects.add(object);
+      await start(cache: cache);
+
+      client.emitAdded(2);
+      await pumpEventQueue();
+
+      expect(cubit.state.thumbnailTurns, 3);
+      expect(client.requestedOffsets[2], isNull);
+    });
+
+    test('a CR3 is turned by the orientation in the head it read', () async {
+      final cr3 = fakeCr3(orientation: 8);
+      client
+        ..objects.add(cameraObject(2, 'IMG_0002.CR3', size: cr3.length))
+        ..contentOverrides[2] = cr3;
+      await start(cache: cache);
+
+      client.emitAdded(2);
+      await pumpEventQueue();
+
+      expect(cubit.state.thumbnail, Uint8List.fromList(fakePreviewJpeg));
+      expect(cubit.state.thumbnailTurns, 3);
+    });
+
+    test('a photo without an orientation stays as stored', () async {
+      client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
+      await start();
+
+      client.emitAdded(2);
+      await pumpEventQueue();
+
+      expect(cubit.state.thumbnail, Uint8List.fromList([2]));
+      expect(cubit.state.thumbnailTurns, 0);
+    });
+
+    test('a camera with upright thumbnails is not asked', () async {
+      client
+        ..thumbnailsUpright = true
+        ..objects.add(cameraObject(2, 'IMG_0002.JPG'));
+      await start(cache: cache);
+
+      client.emitAdded(2);
+      await pumpEventQueue();
+
+      expect(cubit.state.thumbnailTurns, 0);
+      expect(client.requestedOffsets[2], isNull);
+    });
   });
 }

@@ -67,7 +67,9 @@ void main() {
     historyCubit = DownloadHistoryCubit(history);
     remote = FakeRemoteControl();
     client = FakeCameraClient([cameraObject(1, 'IMG_0001.JPG')])
-      ..remoteControl = remote;
+      ..remoteControl = remote
+      // Turning thumbnails upright has tests of its own.
+      ..thumbnailsUpright = true;
     // The shot lands on the card as the release fires.
     remote.onFired = () {
       final handle = client.objects.length + 1;
@@ -426,9 +428,12 @@ void main() {
   });
 
   testWidgets('a paused Remote download offers Resume only', (tester) async {
-    client = FakeCameraClient([
-      cameraObject(1, 'IMG_0001.JPG'),
-    ], disconnectAfterChunks: 1)..remoteControl = remote;
+    client =
+        FakeCameraClient([
+            cameraObject(1, 'IMG_0001.JPG'),
+          ], disconnectAfterChunks: 1)
+          ..remoteControl = remote
+          ..thumbnailsUpright = true;
     await pumpScreen(tester);
     await shoot(tester);
 
