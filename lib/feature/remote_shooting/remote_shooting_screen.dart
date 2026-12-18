@@ -358,11 +358,18 @@ class _LiveViewAreaState extends State<_LiveViewArea> {
         : Size(image.width.toDouble(), image.height.toDouble());
   }
 
+  /// Live view shows the full frame: the camera's lowest zoom level, or a
+  /// camera that does not zoom.
+  bool get _unzoomed {
+    final levels = _remote.zoomLevels;
+    return levels.isEmpty || widget.state.zoomLevel == levels.first;
+  }
+
   void _onTap(TapUpDetails details, Size box) {
     final image = _imageSize;
     // Magnified, the frame shows a part of the sensor whose place is not
     // known here, so a tap there could focus anywhere.
-    if (image == null || widget.state.zoomLevel != 1) return;
+    if (image == null || !_unzoomed) return;
     final point = liveViewPointAt(details.localPosition, box, image);
     if (point != null) unawaited(_cubit.focusAt(point));
   }
@@ -397,10 +404,10 @@ class _LiveViewAreaState extends State<_LiveViewArea> {
       maxViewerScale: maxScale,
     );
     if (level == null) return;
-    final center = widget.state.zoomLevel != levels.first
-        ? NormalizedPoint.center
-        : liveViewPointAt(_viewer.toScene(_pinchFocus), box, image) ??
-              NormalizedPoint.center;
+    final center = _unzoomed
+        ? liveViewPointAt(_viewer.toScene(_pinchFocus), box, image) ??
+              NormalizedPoint.center
+        : NormalizedPoint.center;
     _viewer.value = Matrix4.identity();
     unawaited(_cubit.zoom(level, center));
   }
