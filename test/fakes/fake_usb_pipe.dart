@@ -93,7 +93,8 @@ class FakeUsbPipe implements UsbBulkPipe {
   /// The `timing` flag of every [bulkIn], in order.
   final bulkInTiming = <bool>[];
 
-  /// While set, [bulkIn] never answers, as a wedged camera.
+  /// While set, [bulkIn] answers nothing, as a wedged camera, until the
+  /// pipe is closed or unplugged and the read fails.
   bool hang = false;
 
   /// Pipe calls in order: 'clearHalt', 'class 0x66', 'drain', 'close'...
@@ -207,7 +208,8 @@ class FakeUsbPipe implements UsbBulkPipe {
   Future<UsbRead> bulkIn(int maxLength, {bool timing = false}) async {
     bulkInTiming.add(timing);
     if (hang) {
-      return Completer<UsbRead>().future;
+      await _detached.future;
+      return const UsbReadError('pipe gone');
     }
     await Future<void>.delayed(readDelay);
     while (true) {

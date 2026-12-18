@@ -7,6 +7,8 @@ import 'package:shutterlink/ptp/camera_profile.dart';
 import 'package:shutterlink/ptp/canon/canon_constants.dart';
 import 'package:shutterlink/ptp/canon/canon_eos_profile.dart';
 import 'package:shutterlink/ptp/canon/canon_events.dart';
+import 'package:shutterlink/ptp/canon/canon_live_view.dart'
+    show isWatchdogAbort;
 import 'package:shutterlink/ptp/canon/canon_property_values.dart';
 import 'package:shutterlink/ptp/canon/canon_remote_control.dart';
 import 'package:shutterlink/ptp/profile_registry.dart';
@@ -88,9 +90,10 @@ FakePtpDevice _device({
 Future<PtpCameraClient> _connect(
   FakePtpDevice device, {
   CanonEosQuirks quirks = _quirks,
+  FakeUsbPipe? pipe,
 }) async {
   final client = await connectUsb(
-    BulkLink(FakeUsbPipe(device)),
+    BulkLink(pipe ?? FakeUsbPipe(device)),
     registry: ProfileRegistry([CanonEosProfile(quirks: quirks)]),
     responseTimeout: testResponseTimeout,
     options: const ProfileOptions(eventPollInterval: testPollInterval),
@@ -1053,6 +1056,47 @@ void main() {
       await expectLater(liveView.start(), throwsA(isA<PtpResponseException>()));
       expect(liveView.counters.errors, 1);
       expect(liveView.counters.watchdogAborts, 0);
+    });
+
+    test('a frame request the watchdog cuts off counts as a watchdog '
+        'abort', () async {
+      final device = _device();
+      final pipe = FakeUsbPipe(device);
+      final liveView = (await _connect(
+        device,
+        pipe: pipe,
+      )).remoteControl!.liveView!;
+      liveView.frames.listen(null, onError: (_) {});
+      device.liveViewFrames.add(patternBytes(8));
+      final frame = liveView.frames.first.timeout(_deadline);
+      await liveView.start();
+      await frame;
+
+      // The watchdog cuts off whichever transaction is waiting and drops
+      // the link; the next frame request fails on it either way.
+      pipe.hang = true;
+
+      await _until(() => liveView.counters.errors == 1);
+      expect(liveView.counters.watchdogAborts, 1);
+    });
+
+    test('a start the watchdog cuts off counts as a watchdog abort', () async {
+      final device = _device();
+      final pipe = FakeUsbPipe(device);
+      final liveView = (await _connect(
+        device,
+        pipe: pipe,
+      )).remoteControl!.liveView!;
+      liveView.frames.listen(null, onError: (_) {});
+
+      pipe.hang = true;
+
+      await expectLater(
+        liveView.start(),
+        throwsA(predicate<Object>(isWatchdogAbort)),
+      );
+      expect(liveView.counters.errors, 1);
+      expect(liveView.counters.watchdogAborts, 1);
     });
 
     test('an fps cap spaces the frames', () async {
