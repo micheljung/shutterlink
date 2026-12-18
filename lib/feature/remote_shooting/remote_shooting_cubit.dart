@@ -330,6 +330,9 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   void detach() {
     if (_detached) return;
     _detached = true;
+    _settle?.cancel();
+    _baselineRetry?.cancel();
+    _thumbnailRetry?.cancel();
     _emit(state.copyWith(liveView: LiveViewStatus.off));
     unawaited(_detector?.close());
   }
@@ -368,6 +371,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
       _remote.set(setting, value);
 
   Future<void> _takeBaseline() async {
+    if (_closing || _detached) return;
     final Set<int> baseline;
     try {
       baseline = {...await _client.newestFolderHandles()};
@@ -442,7 +446,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   }
 
   Future<void> _resolve(int handle) async {
-    if (!_seen.add(handle)) return;
+    if (_detached || !_seen.add(handle)) return;
     final CameraObject? object;
     try {
       object = await _client.objectInfo(handle);
@@ -451,7 +455,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
       _seen.remove(handle);
       return;
     }
-    if (object == null || isClosed) return;
+    if (object == null || isClosed || _detached) return;
     final current = state.latest;
     // Newest first, so an older shot resolved late is not the first.
     final groups = groupPhotos([
@@ -493,7 +497,10 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
   /// [thumbnailRetryDelay]; after that, or once it has none, it is not
   /// asked again and the shot shows its thumbnail as failed.
   Future<void> _loadThumbnail() async {
-    while (!_loadingThumbnail && !_closing && state.thumbnail == null) {
+    while (!_loadingThumbnail &&
+        !_closing &&
+        !_detached &&
+        state.thumbnail == null) {
       final source = state.latest?.thumbnailSource;
       if (source == null) return;
       if (!_thumbnailTried.add(source.handle)) {
@@ -562,8 +569,10 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
     Uint8List thumbnail,
     Uint8List head,
   ) async {
+    if (_detached) return;
     var turns = await _thumbnailCache?.loadTurns(source);
     if (turns == null) {
+      if (_detached) return;
       final int? orientation;
       try {
         orientation = switch (source.kind) {
