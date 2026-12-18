@@ -149,6 +149,13 @@ class FakeLiveView implements LiveView {
   /// Holds handed out so far, released or not.
   int holdsTaken = 0;
 
+  /// Hold [start] and [stop], once called, until completed.
+  Completer<void>? startGate;
+  Completer<void>? stopGate;
+
+  /// The last [start] that got through and no [stop] has ended since.
+  bool isRunning = false;
+
   bool get isHeld => _holds.isHeld;
 
   void add(Uint8List frame) => _frames.add(frame);
@@ -161,15 +168,21 @@ class FakeLiveView implements LiveView {
   @override
   Future<void> start() async {
     calls.add('start');
+    await startGate?.future;
     final error = startFailure;
     if (error != null) {
       startFailure = null;
       throw error;
     }
+    isRunning = true;
   }
 
   @override
-  Future<void> stop() async => calls.add('stop');
+  Future<void> stop() async {
+    calls.add('stop');
+    await stopGate?.future;
+    isRunning = false;
+  }
 
   @override
   double? fpsCap;

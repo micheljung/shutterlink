@@ -454,6 +454,67 @@ void main() {
       expect(remote.calls, ['open', 'close', 'open']);
     });
 
+    test('a resume while the pause still stops live view takes the camera '
+        'once the pause is done', () async {
+      final liveView = withLiveView();
+      await start();
+      final gate = liveView.stopGate = Completer<void>();
+
+      final pausing = cubit.pause();
+      await pumpEventQueue();
+      final resuming = cubit.resume();
+      await pumpEventQueue();
+      gate.complete();
+      await Future.wait([pausing, resuming]);
+
+      expect(remote.calls, ['open', 'close', 'open']);
+      expect(liveView.calls, ['start', 'stop', 'start']);
+      expect(liveView.isRunning, isTrue);
+      expect(cubit.state.liveView, LiveViewStatus.running);
+    });
+
+    test(
+      'pause, resume, pause while the first stop runs ends handed back',
+      () async {
+        final liveView = withLiveView();
+        await start();
+        final gate = liveView.stopGate = Completer<void>();
+
+        final steps = [cubit.pause(), cubit.resume(), cubit.pause()];
+        await pumpEventQueue();
+        gate.complete();
+        await Future.wait(steps);
+
+        expect(remote.calls.last, 'close');
+        expect(liveView.calls.last, 'stop');
+        expect(liveView.isRunning, isFalse);
+        expect(cubit.state.liveView, LiveViewStatus.off);
+      },
+    );
+
+    test(
+      'a close while live view starts stops it once it has started',
+      () async {
+        final liveView = withLiveView();
+        final gate = liveView.startGate = Completer<void>();
+        cubit = RemoteShootingCubit(
+          client,
+          detectorInterval: const Duration(days: 1),
+        );
+        final starting = cubit.start();
+        await pumpEventQueue();
+
+        final closing = cubit.close();
+        await pumpEventQueue();
+        gate.complete();
+        await Future.wait([starting, closing]);
+
+        expect(liveView.calls, ['start', 'stop']);
+        expect(liveView.isRunning, isFalse);
+        expect(remote.calls, ['open', 'close']);
+      },
+    );
+
     test('a demo camera without live view still opens', () async {
       await start();
 
