@@ -43,6 +43,9 @@ class DemoRemoteControl implements RemoteControl {
   @override
   Stream<void> get captureStarted => const Stream.empty();
 
+  @override
+  Stream<void> get captureEnded => const Stream.empty();
+
   /// Opens the phone's camera and puts the photo on the card as a new shot.
   /// Backing out of the camera takes nothing, which reads as
   /// [TriggerResult.cancelled]. The system camera sends the app to the

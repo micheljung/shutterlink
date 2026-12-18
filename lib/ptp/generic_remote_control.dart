@@ -179,6 +179,9 @@ class GenericRemoteControl implements RemoteControl {
   @override
   Stream<void> get captureStarted => const Stream.empty();
 
+  @override
+  Stream<void> get captureEnded => const Stream.empty();
+
   /// InitiateCapture; busy once its retries are used up.
   @override
   Future<TriggerResult> trigger() async {

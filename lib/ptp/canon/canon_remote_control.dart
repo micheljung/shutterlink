@@ -112,6 +112,7 @@ class CanonRemoteControl implements RemoteControl {
   final _allowed = <int, List<int>>{};
   final _settingChanges = StreamController<RemoteSettingState>.broadcast();
   final _captureStarted = StreamController<void>.broadcast();
+  final _captureEnded = StreamController<void>.broadcast();
   final _events = StreamController<CanonEvent>.broadcast(sync: true);
   bool _open = false;
   bool _triggering = false;
@@ -125,6 +126,9 @@ class CanonRemoteControl implements RemoteControl {
 
   /// Whether this camera sent CameraStatusChanged in this session.
   bool _sawStatus = false;
+
+  /// The last CameraStatusChanged said a capture runs.
+  bool _capturing = false;
 
   /// A press was sent and no release has succeeded since.
   bool _halfHeld = false;
@@ -148,7 +152,12 @@ class CanonRemoteControl implements RemoteControl {
         case CanonAllowedValues(:final property, :final values):
           _allowed[property] = values;
         case CanonCameraStatusChanged(status: CanonCameraStatus.capturing):
+          _capturing = true;
           _captureStarted.add(null);
+        case CanonCameraStatusChanged(status: CanonCameraStatus.idle)
+            when _capturing:
+          _capturing = false;
+          _captureEnded.add(null);
         default:
           break;
       }
@@ -210,6 +219,11 @@ class CanonRemoteControl implements RemoteControl {
 
   @override
   Stream<void> get captureStarted => _captureStarted.stream;
+
+  /// 0xC18B back to 0 after a capture. The EOS R sends 0xC185 as the
+  /// capture starts, before the file is on the card; only now is it there.
+  @override
+  Stream<void> get captureEnded => _captureEnded.stream;
 
   /// Half press, full press, then both released. The shot counts once the
   /// camera reports a capture (0xC18B = 1, or 0xC185 on a body that sends
@@ -477,6 +491,7 @@ class CanonRemoteControl implements RemoteControl {
     _disposed = true;
     unawaited(_settingChanges.close());
     unawaited(_captureStarted.close());
+    unawaited(_captureEnded.close());
     unawaited(_events.close());
     liveView?._dispose();
   }

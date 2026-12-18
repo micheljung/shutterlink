@@ -64,6 +64,7 @@ void main() {
     expect(remote.current(RemoteSetting.iso), isNull);
     expect(await remote.settingChanges.isEmpty, isTrue);
     expect(await remote.captureStarted.isEmpty, isTrue);
+    expect(await remote.captureEnded.isEmpty, isTrue);
     await expectLater(remote.set(RemoteSetting.iso, 100), throwsArgumentError);
     await expectLater(
       remote.focusAt(NormalizedPoint.center),
