@@ -61,6 +61,8 @@ class PtpSession {
 
   /// Reports the timing of every transaction that gets a response. One owner
   /// at a time: clear it before another owner sets it.
+  void Function(int transactionId, PtpTiming timing)? get onTiming => _onTiming;
+
   set onTiming(void Function(int transactionId, PtpTiming timing)? callback) {
     assert(
       callback == null || _onTiming == null,

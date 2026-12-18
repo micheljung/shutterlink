@@ -66,17 +66,23 @@ class _LiveViewDebugOverlayState extends State<LiveViewDebugOverlay> {
       final PtpCameraClient client => client.session,
       _ => null,
     };
-    session?.onTiming = (_, timing) => _pending = timing;
+    session?.onTiming = _tap;
     _frames = widget.cubit.frames.listen(_onFrame);
   }
 
   @override
   void dispose() {
-    _session?.onTiming = null;
+    final session = _session;
+    // Another owner may have taken the tap since; theirs stays.
+    if (session != null && session.onTiming == _tap) {
+      session.onTiming = null;
+    }
     unawaited(_frames?.cancel());
     _refresh?.cancel();
     super.dispose();
   }
+
+  void _tap(int _, PtpTiming timing) => _pending = timing;
 
   void _onFrame(Uint8List frame) {
     _frameCount++;
