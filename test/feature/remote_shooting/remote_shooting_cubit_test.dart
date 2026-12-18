@@ -553,13 +553,16 @@ void main() {
         await start();
         final gate = liveView.stopGate = Completer<void>();
 
-        final steps = [cubit.pause(), cubit.resume(), cubit.pause()];
+        final pausing = cubit.pause();
         await pumpEventQueue();
+        expect(liveView.calls, ['start', 'stop']);
+        final steps = [pausing, cubit.resume(), cubit.pause()];
         gate.complete();
         await Future.wait(steps);
 
-        expect(remote.calls.last, 'close');
-        expect(liveView.calls.last, 'stop');
+        // The resume is superseded; the second pause stops again.
+        expect(liveView.calls, ['start', 'stop', 'stop']);
+        expect(remote.calls, ['open', 'close', 'close']);
         expect(liveView.isRunning, isFalse);
         expect(cubit.state.liveView, LiveViewStatus.off);
       },
