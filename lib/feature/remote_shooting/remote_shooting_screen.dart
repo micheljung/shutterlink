@@ -457,7 +457,7 @@ class _LiveViewAreaState extends State<_LiveViewArea> {
                   ),
                   if (state.liveView == LiveViewStatus.failed)
                     _stopped(context),
-                  if (state.zoomLevel != 1)
+                  if (!_unzoomed)
                     Positioned(
                       right: Spacing.medium,
                       top: Spacing.medium,
