@@ -30,6 +30,7 @@ import 'package:shutterlink/ptp/canon/canon_constants.dart';
 import 'package:shutterlink/ptp/canon/canon_eos_profile.dart';
 import 'package:shutterlink/ptp/profile_registry.dart';
 import 'package:shutterlink/ptp/ptp_camera_client.dart';
+import 'package:shutterlink/ptp/ptp_session.dart';
 import 'package:shutterlink/ptp/remote_control.dart';
 import 'package:shutterlink/ptpip/camera_client.dart';
 import 'package:shutterlink/usb/usb_camera_client.dart';
@@ -855,8 +856,9 @@ void main() {
     });
   });
 
-  testWidgets('the debug overlay keeps the session timing tap while the zoom '
-      'chip comes and goes', (tester) async {
+  /// A Canon over USB with live view and zoom, as the timing tap needs a
+  /// real session.
+  Future<PtpCameraClient> connectCanon(WidgetTester tester) async {
     final connecting = connectUsb(
       BulkLink(
         FakeUsbPipe(
@@ -880,7 +882,12 @@ void main() {
     for (var i = 0; i < 100 && connected == null; i++) {
       await tester.pump(const Duration(milliseconds: 1));
     }
-    final camera = connected!;
+    return connected!;
+  }
+
+  testWidgets('the debug overlay keeps the session timing tap while the zoom '
+      'chip comes and goes', (tester) async {
+    final camera = await connectCanon(tester);
     expect(camera.remoteControl!.zoomLevels, isNotEmpty);
     await pumpScreen(tester, camera: camera);
     final overlay = tester.state(find.byType(LiveViewDebugOverlay));
@@ -906,6 +913,22 @@ void main() {
     expectTapOwned();
 
     await pumpScreen(tester, camera: camera, shown: false);
+    unawaited(camera.close());
+    await tester.pump(const Duration(seconds: 1));
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  testWidgets('the debug overlay leaves a timing tap another owner set '
+      'once it is gone', (tester) async {
+    final camera = await connectCanon(tester);
+    await pumpScreen(tester, camera: camera);
+    void other(int _, PtpTiming _) {}
+    camera.session
+      ..onTiming = null
+      ..onTiming = other;
+
+    await pumpScreen(tester, camera: camera, shown: false);
+
+    expect(camera.session.onTiming, same(other));
     unawaited(camera.close());
     await tester.pump(const Duration(seconds: 1));
   }, timeout: const Timeout(Duration(seconds: 30)));
