@@ -232,6 +232,7 @@ void main() {
     expect(remote.canTouchAf, isFalse);
     expect(remote.zoomLevels, isEmpty);
     expect(await remote.captureStarted.isEmpty, isTrue);
+    expect(await remote.captureEnded.isEmpty, isTrue);
     await expectLater(
       remote.focusAt(NormalizedPoint.center),
       throwsUnsupportedError,

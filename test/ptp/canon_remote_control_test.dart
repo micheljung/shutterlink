@@ -155,6 +155,7 @@ void main() {
         final ended = Future.wait([
           remote.settingChanges.drain<void>(),
           remote.captureStarted.drain<void>(),
+          remote.captureEnded.drain<void>(),
           remote.liveView!.frames.drain<void>(),
         ]);
 
@@ -728,6 +729,31 @@ void main() {
       device.queueEventRecord(cameraStatusRecord(CanonCameraStatus.capturing));
 
       await started;
+    });
+
+    test('captureEnded reports the camera idle after a capture only', () async {
+      final device = _device();
+      final remote = (await _connect(device)).remoteControl!;
+      final ends = <void>[];
+      remote.captureEnded.listen(ends.add);
+      final started = remote.captureStarted.first.timeout(_deadline);
+
+      // Idle without a capture before it is no capture ending.
+      device.queueEventRecord(cameraStatusRecord(CanonCameraStatus.idle));
+      device.queueEventRecord(cameraStatusRecord(CanonCameraStatus.capturing));
+      await started;
+      expect(ends, isEmpty);
+
+      final ended = remote.captureEnded.first.timeout(_deadline);
+      device.queueEventRecord(cameraStatusRecord(CanonCameraStatus.idle));
+      await ended;
+      // A second idle, seen before the next capture starts, ends nothing.
+      final again = remote.captureStarted.first.timeout(_deadline);
+      device
+        ..queueEventRecord(cameraStatusRecord(CanonCameraStatus.idle))
+        ..queueEventRecord(cameraStatusRecord(CanonCameraStatus.capturing));
+      await again;
+      expect(ends, hasLength(1));
     });
   });
 

@@ -126,6 +126,11 @@ abstract interface class RemoteControl {
   /// cameras that do not report it.
   Stream<void> get captureStarted;
 
+  /// A capture that [captureStarted] reported is over and the camera is
+  /// idle again; by then the shot is on the card. Empty for cameras that do
+  /// not report it.
+  Stream<void> get captureEnded;
+
   /// Takes a single shot, whatever the drive mode.
   Future<TriggerResult> trigger();
 

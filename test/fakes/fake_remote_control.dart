@@ -5,10 +5,20 @@ import 'package:shutterlink/ptp/remote_control.dart';
 
 /// A remote whose trigger answers what the test says.
 class FakeRemoteControl implements RemoteControl {
-  FakeRemoteControl({this.liveView});
+  FakeRemoteControl({
+    this.liveView,
+    this.canTouchAf = false,
+    this.zoomLevels = const [],
+  });
 
   @override
   final LiveView? liveView;
+
+  @override
+  final bool canTouchAf;
+
+  @override
+  final List<int> zoomLevels;
 
   /// What the next triggers answer, in order; [TriggerResult.fired] once
   /// it is empty.
@@ -25,33 +35,69 @@ class FakeRemoteControl implements RemoteControl {
 
   int triggers = 0;
   final _captureStarted = StreamController<void>.broadcast();
+  final _captureEnded = StreamController<void>.broadcast();
+  final _settingChanges = StreamController<RemoteSettingState>.broadcast();
+
+  /// The settings the camera reports, by setting.
+  final states = <RemoteSetting, RemoteSettingState>{};
+
+  /// Every [set], in order.
+  final sets = <(RemoteSetting, int)>[];
+
+  /// Thrown by the next [set], [focusAt] or [zoom].
+  Object? callFailure;
+
+  /// Every [focusAt], in order.
+  final focusPoints = <NormalizedPoint>[];
+
+  /// Every [zoom], in order.
+  final zooms = <(int, NormalizedPoint)>[];
+
+  /// Every [open] and [close], in order.
+  final calls = <String>[];
 
   void emitCaptureStarted() => _captureStarted.add(null);
 
-  @override
-  bool get canTouchAf => false;
+  void emitCaptureEnded() => _captureEnded.add(null);
 
-  @override
-  List<int> get zoomLevels => const [];
+  /// Reports [state], as a change made on the body.
+  void report(RemoteSettingState state) {
+    states[state.setting] = state;
+    _settingChanges.add(state);
+  }
 
   @override
   bool get canTrigger => true;
 
   @override
-  List<RemoteSetting> get settings => const [];
+  List<RemoteSetting> get settings =>
+      RemoteSetting.values.where(states.containsKey).toList();
 
   @override
-  RemoteSettingState? current(RemoteSetting setting) => null;
+  RemoteSettingState? current(RemoteSetting setting) => states[setting];
 
   @override
-  Stream<RemoteSettingState> get settingChanges => const Stream.empty();
+  Stream<RemoteSettingState> get settingChanges => _settingChanges.stream;
+
+  void _failIfAsked() {
+    final error = callFailure;
+    if (error != null) {
+      callFailure = null;
+      throw error;
+    }
+  }
 
   @override
-  Future<void> set(RemoteSetting setting, int value) async =>
-      throw ArgumentError.value(setting);
+  Future<void> set(RemoteSetting setting, int value) async {
+    sets.add((setting, value));
+    _failIfAsked();
+  }
 
   @override
   Stream<void> get captureStarted => _captureStarted.stream;
+
+  @override
+  Stream<void> get captureEnded => _captureEnded.stream;
 
   @override
   Future<TriggerResult> trigger() async {
@@ -68,16 +114,22 @@ class FakeRemoteControl implements RemoteControl {
   }
 
   @override
-  Future<void> focusAt(NormalizedPoint point) async {}
+  Future<void> focusAt(NormalizedPoint point) async {
+    focusPoints.add(point);
+    _failIfAsked();
+  }
 
   @override
-  Future<void> zoom(int level, NormalizedPoint center) async {}
+  Future<void> zoom(int level, NormalizedPoint center) async {
+    zooms.add((level, center));
+    _failIfAsked();
+  }
 
   @override
-  Future<void> open() async {}
+  Future<void> open() async => calls.add('open');
 
   @override
-  Future<void> close() async {}
+  Future<void> close() async => calls.add('close');
 }
 
 /// Live view that sends the frames the test adds.
@@ -85,20 +137,43 @@ class FakeLiveView implements LiveView {
   final _frames = StreamController<Uint8List>.broadcast();
   final _holds = LiveViewHolds();
 
+  /// Every [start] and [stop], in order.
+  final calls = <String>[];
+
+  /// Thrown by the next [start].
+  Object? startFailure;
+
+  /// Holds handed out so far, released or not.
+  int holdsTaken = 0;
+
+  bool get isHeld => _holds.isHeld;
+
   void add(Uint8List frame) => _frames.add(frame);
+
+  void addError(Object error) => _frames.addError(error);
 
   @override
   Stream<Uint8List> get frames => _frames.stream;
 
   @override
-  Future<void> start() async {}
+  Future<void> start() async {
+    calls.add('start');
+    final error = startFailure;
+    if (error != null) {
+      startFailure = null;
+      throw error;
+    }
+  }
 
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async => calls.add('stop');
 
   @override
   double? fpsCap;
 
   @override
-  void Function() hold() => _holds.hold();
+  void Function() hold() {
+    holdsTaken++;
+    return _holds.hold();
+  }
 }
