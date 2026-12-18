@@ -284,6 +284,7 @@ class _LiveViewAreaState extends State<_LiveViewArea> {
   static const _afBoxSize = 64.0;
   static const _afBoxBorder = 2.0;
   static const _bar = Colors.black;
+  static const _debugOverlayKey = ValueKey('remote-debug-overlay');
 
   final _image = ValueNotifier<ui.Image?>(null);
   final _viewer = TransformationController();
@@ -396,7 +397,7 @@ class _LiveViewAreaState extends State<_LiveViewArea> {
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
-    return ColoredBox(
+    final view = ColoredBox(
       color: _bar,
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -457,21 +458,27 @@ class _LiveViewAreaState extends State<_LiveViewArea> {
                             : null,
                       ),
                     ),
-                  if (RemoteShootingScreen.showsDebugOverlay)
-                    Positioned(
-                      left: Spacing.small,
-                      top: Spacing.small,
-                      child: LiveViewDebugOverlay(
-                        client: widget.client,
-                        cubit: _cubit,
-                      ),
-                    ),
                 ],
               );
             },
           );
         },
       ),
+    );
+    if (!RemoteShootingScreen.showsDebugOverlay) return view;
+    // Outside the frame's builder and keyed, so the chips that come and go
+    // never remount it: it owns the session's timing tap.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        view,
+        Positioned(
+          key: _debugOverlayKey,
+          left: Spacing.small,
+          top: Spacing.small,
+          child: LiveViewDebugOverlay(client: widget.client, cubit: _cubit),
+        ),
+      ],
     );
   }
 

@@ -18,18 +18,30 @@ import 'package:shutterlink/feature/gallery/thumbnail_cache.dart';
 import 'package:shutterlink/feature/history/download_history_cubit.dart';
 import 'package:shutterlink/feature/mode/attached_client.dart';
 import 'package:shutterlink/feature/mode/mode_cubit.dart';
+import 'package:shutterlink/feature/remote_shooting/live_view_debug_overlay.dart';
 import 'package:shutterlink/feature/remote_shooting/remote_shooting_cubit.dart';
 import 'package:shutterlink/feature/remote_shooting/remote_shooting_screen.dart';
 import 'package:shutterlink/feature/sessions/sessions_upload_cubit.dart';
 import 'package:shutterlink/feature/settings/settings_cubit.dart';
 import 'package:shutterlink/feature/settings/upload_settings_cubit.dart';
 import 'package:shutterlink/feature/upload/upload_status_cubit.dart';
+import 'package:shutterlink/ptp/camera_profile.dart';
+import 'package:shutterlink/ptp/canon/canon_constants.dart';
+import 'package:shutterlink/ptp/canon/canon_eos_profile.dart';
+import 'package:shutterlink/ptp/profile_registry.dart';
+import 'package:shutterlink/ptp/ptp_camera_client.dart';
 import 'package:shutterlink/ptp/remote_control.dart';
 import 'package:shutterlink/ptpip/camera_client.dart';
+import 'package:shutterlink/usb/usb_camera_client.dart';
+import 'package:shutterlink/usb/usb_pipe.dart';
 
 import '../../fakes/exif_jpeg.dart';
 import '../../fakes/fake_camera_client.dart';
+import '../../fakes/fake_ptp_device.dart';
 import '../../fakes/fake_remote_control.dart';
+import '../../fakes/fake_usb_pipe.dart';
+import '../../ptpip/fake_camera.dart'
+    show testPollInterval, testResponseTimeout;
 
 class _MockSettingsCubit extends MockCubit<SettingsState>
     implements SettingsCubit {}
@@ -103,7 +115,9 @@ void main() {
     WidgetTester tester, {
     bool attached = true,
     bool shown = true,
+    CameraClient? camera,
   }) async {
+    final shownClient = camera ?? client;
     final settings = _MockSettingsCubit();
     when(() => settings.state)
         .thenReturn(const SettingsState(format: DownloadFormat.jpeg));
@@ -129,9 +143,9 @@ void main() {
         ],
         child: MaterialApp(
           home: AttachedClient(
-            client: attached ? client : null,
+            client: attached ? shownClient : null,
             child: shown
-                ? RemoteShootingScreen(client: client)
+                ? RemoteShootingScreen(client: shownClient)
                 : const SizedBox.shrink(),
           ),
         ),
@@ -754,6 +768,61 @@ void main() {
       expect(client.requestedOffsets, isEmpty);
     });
   });
+
+  testWidgets('the debug overlay keeps the session timing tap while the zoom '
+      'chip comes and goes', (tester) async {
+    final connecting = connectUsb(
+      BulkLink(
+        FakeUsbPipe(
+          FakePtpDevice(
+            supportedOperations: const [
+              ...FakePtpDevice.defaultOperations,
+              CanonEosOperation.setDevicePropValueEx,
+              CanonEosOperation.getViewFinderData,
+              CanonEosOperation.zoom,
+              CanonEosOperation.zoomPosition,
+            ],
+          ),
+        ),
+      ),
+      registry: ProfileRegistry([const CanonEosProfile()]),
+      responseTimeout: testResponseTimeout,
+      options: const ProfileOptions(eventPollInterval: testPollInterval),
+    );
+    PtpCameraClient? connected;
+    unawaited(connecting.then((client) => connected = client));
+    for (var i = 0; i < 100 && connected == null; i++) {
+      await tester.pump(const Duration(milliseconds: 1));
+    }
+    final camera = connected!;
+    expect(camera.remoteControl!.zoomLevels, isNotEmpty);
+    await pumpScreen(tester, camera: camera);
+    final overlay = tester.state(find.byType(LiveViewDebugOverlay));
+    final cubit = tester
+        .element(find.byType(LiveViewDebugOverlay))
+        .read<RemoteShootingCubit>();
+    void expectTapOwned() =>
+        expect(() => camera.session.onTiming = (_, _) {}, throwsAssertionError);
+    expectTapOwned();
+
+    unawaited(cubit.zoom(5, NormalizedPoint.center));
+    await tester.pump(const Duration(milliseconds: 10));
+    await tester.pump();
+    expect(find.text(RemoteShootingScreen.zoomText(5)), findsOneWidget);
+    expect(tester.state(find.byType(LiveViewDebugOverlay)), same(overlay));
+    expectTapOwned();
+
+    unawaited(cubit.zoom(1, NormalizedPoint.center));
+    await tester.pump(const Duration(milliseconds: 10));
+    await tester.pump();
+    expect(find.text(RemoteShootingScreen.zoomText(5)), findsNothing);
+    expect(tester.state(find.byType(LiveViewDebugOverlay)), same(overlay));
+    expectTapOwned();
+
+    await pumpScreen(tester, camera: camera, shown: false);
+    unawaited(camera.close());
+    await tester.pump(const Duration(seconds: 1));
+  }, timeout: const Timeout(Duration(seconds: 30)));
 
   group('without live view, as on the demo camera', () {
     testWidgets('a placeholder stands in; shutter and shot stay', (
