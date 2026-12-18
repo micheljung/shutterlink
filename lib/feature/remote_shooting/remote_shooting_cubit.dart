@@ -292,7 +292,7 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
       if (_liveViewOn) {
         _emit(state.copyWith(liveView: LiveViewStatus.running));
       } else {
-        _resetFps();
+        resetFps();
         _emit(_unzoomed(state).copyWith(liveView: LiveViewStatus.running));
       }
       _liveViewOn = true;
@@ -362,7 +362,8 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
     _frames.add(frame);
   }
 
-  void _resetFps() {
+  /// Starts [averageFps] over from now, as when live view starts.
+  void resetFps() {
     _frameTimes.clear();
     _fpsSince = clock.now();
   }

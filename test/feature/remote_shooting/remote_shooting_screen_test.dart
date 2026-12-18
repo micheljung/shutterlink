@@ -768,10 +768,18 @@ void main() {
       expect(copied.single, contains('Not ready 12'));
       expect(copied.single, contains('FPS'));
 
+      await showFrame(tester, await image(tester, 3, 2));
+      await tester.pump(const Duration(seconds: 1));
+      final cubit = tester
+          .element(find.byType(LiveViewDebugOverlay))
+          .read<RemoteShootingCubit>();
+      expect(cubit.averageFps, greaterThan(0));
+
       await tester.tap(find.text(LiveViewDebugOverlay.resetLabel));
       await tester.pump();
       expect(liveView.counters, LiveViewCounters.zero);
       expect(find.textContaining('Not ready 0'), findsOneWidget);
+      expect(cubit.averageFps, 0);
     });
 
     testWidgets('screenshots can hide the debug overlay', (tester) async {
