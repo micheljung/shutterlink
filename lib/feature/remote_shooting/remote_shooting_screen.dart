@@ -376,6 +376,11 @@ class _LiveViewAreaState extends State<_LiveViewArea> {
   /// Beyond 1:1, or back below the frame's own size, the camera zooms
   /// around the pinch; the frames then come magnified, so the viewer starts
   /// over.
+  ///
+  /// Already magnified, as from 5x to 10x, the frame shows an area whose
+  /// place on the sensor is not known here, so the pinch cannot be mapped
+  /// onto the full frame: the centre is sent instead, meant to keep the
+  /// area. Unverified on hardware whether the camera keeps it.
   void _onPinchEnd(Size box, double maxScale) {
     final image = _imageSize;
     final levels = _remote.zoomLevels;
@@ -387,9 +392,10 @@ class _LiveViewAreaState extends State<_LiveViewArea> {
       maxViewerScale: maxScale,
     );
     if (level == null) return;
-    final center =
-        liveViewPointAt(_viewer.toScene(_pinchFocus), box, image) ??
-        NormalizedPoint.center;
+    final center = widget.state.zoomLevel != levels.first
+        ? NormalizedPoint.center
+        : liveViewPointAt(_viewer.toScene(_pinchFocus), box, image) ??
+              NormalizedPoint.center;
     _viewer.value = Matrix4.identity();
     unawaited(_cubit.zoom(level, center));
   }
