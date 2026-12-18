@@ -158,7 +158,10 @@ class FakeLiveView implements LiveView {
 
   bool get isHeld => _holds.isHeld;
 
-  void add(Uint8List frame) => _frames.add(frame);
+  /// Sends [frame], unless a hold pauses frames, as on a camera.
+  void add(Uint8List frame) {
+    if (!_holds.isHeld) _frames.add(frame);
+  }
 
   void addError(Object error) => _frames.addError(error);
 

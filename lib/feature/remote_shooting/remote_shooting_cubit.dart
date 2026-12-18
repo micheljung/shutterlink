@@ -571,27 +571,27 @@ class RemoteShootingCubit extends Cubit<RemoteShootingState> {
     Uint8List head,
   ) async {
     if (_detached) return;
-    var turns = await _thumbnailCache?.loadTurns(source);
-    if (turns == null) {
-      if (_detached) return;
-      final int? orientation;
-      try {
-        orientation = switch (source.kind) {
+    try {
+      var turns = await _thumbnailCache?.loadTurns(source);
+      if (turns == null) {
+        if (_detached) return;
+        final orientation = switch (source.kind) {
           CameraObjectKind.raw => cr3Orientation(head),
           CameraObjectKind.jpeg => exifOrientation(await _readHead(source)),
         };
-      } on Exception {
-        // Shown as the camera stored it.
-        return;
+        if (orientation == null) return;
+        turns = quarterTurnsOf(orientation);
+        unawaited(_thumbnailCache?.rememberTurns(source, turns));
       }
-      if (orientation == null) return;
-      turns = quarterTurnsOf(orientation);
-      unawaited(_thumbnailCache?.rememberTurns(source, turns));
-    }
-    if (identical(state.thumbnail, thumbnail)) {
-      _emit(
-        state.copyWith(thumbnailTurns: extraQuarterTurns(turns, thumbnail)),
-      );
+      if (identical(state.thumbnail, thumbnail)) {
+        _emit(
+          state.copyWith(thumbnailTurns: extraQuarterTurns(turns, thumbnail)),
+        );
+      }
+    } on Exception {
+      // Shown as the camera stored it.
+    } on RangeError {
+      // Malformed metadata; shown as the camera stored it.
     }
   }
 

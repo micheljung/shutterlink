@@ -20,6 +20,34 @@ class _CountingClient extends FakeCameraClient {
   Object? failBaseline;
   Completer<void>? baselineGate;
   Completer<void>? infoGate;
+
+  /// Thrown by the next [download].
+  Object? failDownload;
+
+  @override
+  Future<void> download(
+    CameraObject object,
+    ChunkWriter write, {
+    int offset = 0,
+    int? length,
+    TransferProgress? onProgress,
+    CancelToken? cancelToken,
+    int? chunkSize,
+  }) {
+    final failure = failDownload;
+    failDownload = null;
+    if (failure != null) throw failure;
+    return super.download(
+      object,
+      write,
+      offset: offset,
+      length: length,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+      chunkSize: chunkSize,
+    );
+  }
+
   final failInfo = <int>{};
 
   @override
@@ -887,6 +915,23 @@ void main() {
       expect(cubit.state.thumbnail, Uint8List.fromList(fakePreviewJpeg));
       expect(cubit.state.thumbnailTurns, 3);
     });
+
+    test(
+      'a head that cannot be parsed leaves the thumbnail as stored',
+      () async {
+        client
+          ..objects.add(cameraObject(2, 'IMG_0002.JPG'))
+          ..failDownload = RangeError('malformed EXIF');
+        await start(cache: cache);
+
+        client.emitAdded(2);
+        await pumpEventQueue();
+
+        expect(cubit.state.thumbnail, Uint8List.fromList([2]));
+        expect(cubit.state.thumbnailTurns, 0);
+        expect(client.failDownload, isNull);
+      },
+    );
 
     test('a photo without an orientation stays as stored', () async {
       client.objects.add(cameraObject(2, 'IMG_0002.JPG'));
